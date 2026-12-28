@@ -42,17 +42,17 @@
   .badge.me{background:#f472b6;color:#fff}
   .badge+.badge{margin-left:5px}
   .secLabel{flex:0 0 auto;font-weight:900;font-size:15px;color:#475569;margin-top:1px}
-  #charRow{flex:.8 1 0;display:grid;grid-template-columns:repeat(4,1fr);gap:7px;min-height:0}
+  #charRow{flex:.8 1 0;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;min-height:0}
   .pick{background:rgba(255,255,255,.92);border:3px solid #e2e8f0;border-radius:18px;color:#334155;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:3px 2px;font-family:inherit;min-height:0}
-  .pick .face{font-size:clamp(28px,8vw,44px);line-height:1.12}.pick .face svg{width:1.5em;height:1.5em}
-  .pick .pn{font-weight:900;font-size:15px}
-  .pick .pt{font-size:11.5px;font-weight:700;color:#64748b}
+  .pick .face{font-size:clamp(24px,6.8vw,38px);line-height:1.12}.pick .face svg{width:1.5em;height:1.5em}
+  .pick .pn{font-weight:900;font-size:14px;white-space:nowrap}
+  .pick .pt{font-size:10.5px;font-weight:700;color:#64748b;white-space:nowrap;letter-spacing:-.4px}
   .pick.sel{border-color:#ec4899;background:#fff1f2;box-shadow:inset 0 0 0 2px #fff}
-  #colorRow{flex:0 0 auto;display:flex;align-items:center;gap:9px;background:rgba(255,255,255,.78);border:3px solid #fff;border-radius:999px;padding:5px 10px 5px 13px}
+  #colorRow{flex:0 0 auto;display:flex;align-items:center;gap:9px;background:rgba(255,255,255,.78);border:3px solid #fff;border-radius:18px;padding:5px 10px 5px 13px}
   #colorRow .cl{font-weight:900;font-size:13.5px;color:#475569;white-space:nowrap}
   #colorSwatches{flex:1;display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
-  .swatch{height:31px;border-radius:50%;border:3px solid #fff;outline:2px solid #cbd5e1;cursor:pointer;padding:0;font-family:inherit;font-weight:900;color:#fff;font-size:15px;line-height:1}
-  .swatch.sel{outline:3px solid #334155;transform:scale(1.1)}
+  .swatch{height:31px;border-radius:9px;border:3px solid #fff;outline:2px solid #cbd5e1;cursor:pointer;padding:0;font-family:inherit;font-weight:900;color:#fff;font-size:15px;line-height:1}
+  .swatch.sel{outline:3px solid #334155;transform:scale(1.07)}
   .swatch.taken{opacity:.28;cursor:not-allowed}
   #mapGrid{flex:.84 1 0;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;min-height:0}
   .mpick{position:relative;overflow:hidden;border:3px solid #fff;outline:1px solid #e2e8f0;border-radius:15px;color:#334155;cursor:pointer;font-weight:900;font-size:12.5px;font-family:inherit;padding:0;min-height:0;background:#fff}
@@ -77,7 +77,7 @@
     .slot .face{font-size:25px}
     .secLabel{font-size:13.5px}
     #charRow{flex:.72 1 0}
-    .pick .face{font-size:30px}
+    .pick .face{font-size:26px}
     .pick .pn{font-size:13.5px}
     #colorRow{padding-top:3px;padding-bottom:3px}
     .swatch{height:27px}
@@ -191,6 +191,7 @@ const CHARS={
   dog:{name:'강아지',face:'🐶',trait:'물풍선 +1',fur:'#d9a05b',ear:'#8a5a2b'},
   cat:{name:'고양이',face:'🐱',trait:'속도 +1',fur:'#f2b879',ear:'#e07b39'},
   cow:{name:'소',face:'🐮',trait:'물줄기 +1',fur:'#f5f0e8',ear:'#e8b4c8'},
+  pig:{name:'돼지',face:'🐷',trait:'속도-1·물줄기+2',fur:'#f9a8d4',ear:'#ec4899'},
   random:{name:'랜덤',face:'🎲',trait:'아무거나',fur:'#cbd5e1',ear:'#94a3b8'}
 };
 const THEMES=[
@@ -205,7 +206,7 @@ const THEMES=[
  {name:'광산',    pat:'mine',    floorA:'#a58aa8',floorB:'#937a9c',box:'#d8c3d9',boxTop:'#eeddf0',boxEdge:'#5c3a5e',solid:'#54345e',solidTop:'#7d5290',solidDark:'#38233f',accent:'#d879ff',deco:'rock'}
 ];
 const SPAWNS=[{x:0,y:0},{x:12,y:0},{x:6,y:14}];
-const FUSE=2200,BLAST_MS=450,BUBBLE_MS=5000,ITEM_RATE=0.20;
+const FUSE=2200,BLAST_MS=450,BUBBLE_MS=5000,ITEM_RATE=0.25;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const key=(x,y)=>x+','+y;
 const rnd=n=>Math.floor(Math.random()*n);
@@ -515,10 +516,14 @@ function charFaceSVG(k,color){
     ears='<ellipse cx="10" cy="34" rx="8" ry="18" fill="'+ear+'" transform="rotate(14 10 34)"/><ellipse cx="54" cy="34" rx="8" ry="18" fill="'+ear+'" transform="rotate(-14 54 34)"/>';
     extra='<ellipse cx="43" cy="20" rx="10" ry="8" fill="'+ear+'" opacity=".55"/>';
     muzzle='<ellipse cx="32" cy="44" rx="13" ry="10" fill="'+muzzleC+'"/><ellipse cx="32" cy="39" rx="6" ry="4.5" fill="#3f2a1d"/><path d="M32 44 L32 48 M32 48 Q26 53 22 48 M32 48 Q38 53 42 48" stroke="#3f2a1d" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
-  }else{
+  }else if(k==='cow'){
     ears='<path d="M16 18 Q6 12 8 4" stroke="#e7d8b7" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M48 18 Q58 12 56 4" stroke="#e7d8b7" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse cx="9" cy="30" rx="8" ry="5" fill="'+ear+'" transform="rotate(35 9 30)"/><ellipse cx="55" cy="30" rx="8" ry="5" fill="'+ear+'" transform="rotate(-35 55 30)"/>';
     extra='<ellipse cx="44" cy="20" rx="10" ry="8" fill="'+(validColor(color)?shade(color,-0.4):'#8d6e63')+'"/><ellipse cx="32" cy="12" rx="11" ry="6" fill="'+(validColor(color)?shade(color,-0.25):'#a1887f')+'"/>';
     muzzle='<ellipse cx="32" cy="46" rx="15" ry="10" fill="'+(validColor(color)?shade(color,0.55):'#f9c6d8')+'"/><ellipse cx="26" cy="45" rx="2.6" ry="3.6" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/><ellipse cx="38" cy="45" rx="2.6" ry="3.6" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/>';
+  }else{ /* pig: 접힌 귀 + 돼지코 */
+    ears='<path d="M13 24 Q8 6 24 9 Q28 17 21 25 Z" fill="'+ear+'"/><path d="M51 24 Q56 6 40 9 Q36 17 43 25 Z" fill="'+ear+'"/><path d="M16 20 Q14 12 22 12 Q23 17 19 21 Z" fill="#fbcfe8"/><path d="M48 20 Q50 12 42 12 Q41 17 45 21 Z" fill="#fbcfe8"/>';
+    extra='<path d="M27 11 Q32 5 37 11" stroke="'+ear+'" stroke-width="3" fill="none" stroke-linecap="round"/>';
+    muzzle='<ellipse cx="32" cy="44" rx="13" ry="9.5" fill="'+(validColor(color)?shade(color,0.45):'#f9c6d8')+'" stroke="'+ear+'" stroke-width="2.4"/><ellipse cx="27.5" cy="44" rx="2.4" ry="3.4" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/><ellipse cx="36.5" cy="44" rx="2.4" ry="3.4" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/>';
   }
   return '<svg viewBox="0 0 64 64">'+ears+'<circle cx="32" cy="34" r="24" fill="'+fur+'" stroke="rgba(120,72,20,.28)" stroke-width="3"/>'+extra
     +'<ellipse cx="17" cy="41" rx="5" ry="3" fill="rgba(244,114,182,.55)"/><ellipse cx="47" cy="41" rx="5" ry="3" fill="rgba(244,114,182,.55)"/>'
@@ -654,7 +659,7 @@ function renderLobby(){
   const cr=$('charRow');cr.innerHTML='';
   const myChar=lobby.players[mySlot]?lobby.players[mySlot].char:'random';
   const myCol=lobby.players[mySlot]?playerColor(lobby.players[mySlot]):COLORS[0];
-  for(const k of['dog','cat','cow','random']){
+  for(const k of['dog','cat','cow','pig','random']){
     const b=document.createElement('button');
     b.className='pick'+(myChar===k?' sel':'');
     b.innerHTML='<div class="face">'+charFaceSVG(k,myCol)+'</div><div class="pn">'+CHARS[k].name+'</div><div class="pt">'+CHARS[k].trait+'</div>';
@@ -818,12 +823,12 @@ function guestOnData(d){
 }
 
 /* ================= 게임 시작/로직 (호스트) ================= */
-function resolveChar(c){return c==='random'?['dog','cat','cow'][rnd(3)]:c;}
+function resolveChar(c){return c==='random'?['dog','cat','cow','pig'][rnd(4)]:c;}
 function makePlayer(slot,name,charSel,isBot,color){
   const ch=resolveChar(charSel);
   return{slot,name,char:ch,isBot:!!isBot,color:validColor(color)?color:COLORS[slot],
     x:SPAWNS[slot].x+0.5,y:SPAWNS[slot].y+0.5,dir:'down',passId:null,
-    balloons:1+(ch==='dog'?1:0),range:1+(ch==='cow'?1:0),speedLv:(ch==='cat'?1:0),
+    balloons:1+(ch==='dog'?1:0),range:1+(ch==='cow'?1:ch==='pig'?2:0),speedLv:(ch==='cat'?1:ch==='pig'?-1:0),
     state:'alive',bubbleUntil:0,graceUntil:0,left:false,
     botPath:null,botRepath:0,botPlaceCd:0,lastPosAt:Date.now(),
     botMarkX:0,botMarkY:0,botMarkAt:0,botBlacklist:{},botSideDir:null,botSideUntil:0};
@@ -2237,6 +2242,15 @@ function drawChar(p,x,y,now){
     ctx.quadraticCurveTo(fx+tailSide*s*0.42,fy-s*0.2-bob,fx+tailSide*s*0.4,fy-s*0.06-bob);
     ctx.stroke();
     ctx.fillStyle=furDeep;ell(fx+tailSide*s*0.4,fy-s*0.04-bob,s*0.06,s*0.1,0);ctx.fill();
+  }else if(p.char==='pig'){
+    // 말린 꼬리: 작은 나선
+    ctx.lineWidth=s*0.055;
+    ctx.beginPath();
+    ctx.arc(fx+tailSide*s*0.4,fy-s*0.34-bob+swing*s*0.03,s*0.11,Math.PI*0.2,Math.PI*2.1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(fx+tailSide*s*0.4,fy-s*0.34-bob+swing*s*0.03,s*0.055,Math.PI*2.1,Math.PI*0.6,true);
+    ctx.stroke();
   }
 
   /* 다리/발 (신발 없이 동물 발) */
@@ -2328,6 +2342,11 @@ function drawChar(p,x,y,now){
       ctx.fillStyle=furDark;ctx.globalAlpha=0.5;
       ell(fx+s*0.25,fy-s*0.4-bob,s*0.1,s*0.08,0.45);ctx.fill();
       ctx.globalAlpha=1;
+    }else if(p.char==='pig'){
+      ctx.fillStyle=furDark;ctx.globalAlpha=0.4;
+      ell(fx-s*0.26,fy-s*0.36-bob,s*0.09,s*0.07,-0.4);ctx.fill();
+      ell(fx+s*0.27,fy-s*0.22-bob,s*0.075,s*0.06,0.4);ctx.fill();
+      ctx.globalAlpha=1;
     }
   }else{
     // 등 무늬 (털 얼룩)
@@ -2375,6 +2394,17 @@ function drawChar(p,x,y,now){
       ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
       ctx.fillStyle=furLight;
       ell(hx+sg*hr*1.08,hy-hr*0.28,hr*0.2,hr*0.1,sg*0.55);ctx.fill();
+    }
+  }else if(p.char==='pig'){
+    // 접힌 귀: 위에서 앞으로 접힌 삼각 귀
+    for(const sg of[-1,1]){
+      ctx.fillStyle=furDark;
+      poly([[hx+sg*hr*0.86,hy-hr*0.52],[hx+sg*hr*0.78,hy-hr*1.18],[hx+sg*hr*0.18,hy-hr*0.92],[hx+sg*hr*0.34,hy-hr*0.62]]);
+      ctx.fill();
+      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+      ctx.fillStyle=furLight;
+      poly([[hx+sg*hr*0.74,hy-hr*0.62],[hx+sg*hr*0.68,hy-hr*1.02],[hx+sg*hr*0.34,hy-hr*0.86]]);
+      ctx.fill();
     }
   }
   // 얼굴 바탕
@@ -2432,6 +2462,13 @@ function drawChar(p,x,y,now){
       seg(hx+sg*hr*0.92,hy-hr*0.18,hx+sg*hr*0.66,hy-hr*0.1);
       seg(hx+sg*hr*0.94,hy+hr*0.14,hx+sg*hr*0.68,hy+hr*0.14);
     }
+  }else if(p.char==='pig'){
+    // 정수리 곱슬 털 + 옅은 얼룩
+    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.045;ctx.lineCap='round';
+    ctx.beginPath();ctx.arc(hx,hy-hr*0.94,hr*0.16,Math.PI*1.05,Math.PI*2.15);ctx.stroke();
+    ctx.fillStyle=furDark;ctx.globalAlpha=0.35;
+    ell(hx+hr*0.58,hy-hr*0.34,hr*0.3,hr*0.22,0.45);ctx.fill();
+    ctx.globalAlpha=1;
   }
 
   if(back){
@@ -2482,6 +2519,18 @@ function drawChar(p,x,y,now){
         ctx.fillStyle='#f472b6';
         ell(hx+fxo,hy+hr*0.68,hr*0.13,hr*0.17,0);ctx.fill();
       }
+    }else if(p.char==='pig'){
+      // 돼지코: 연한 톤 타원 주둥이 + 콧구멍 두 개
+      ctx.fillStyle=shade(col,0.45);
+      ell(hx+fxo,hy+hr*0.44,hr*0.44,hr*0.32,0);ctx.fill();
+      ctx.strokeStyle=furDark;ctx.lineWidth=Math.max(1.2,s*0.04);ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,.55)';
+      ell(hx+fxo-hr*0.14,hy+hr*0.32,hr*0.16,hr*0.08,-0.4);ctx.fill();
+      ctx.fillStyle=furDeep;
+      ell(hx+fxo-hr*0.17,hy+hr*0.44,hr*0.085,hr*0.13,0.15);ctx.fill();
+      ell(hx+fxo+hr*0.17,hy+hr*0.44,hr*0.085,hr*0.13,-0.15);ctx.fill();
+      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.2,s*0.04);
+      ctx.beginPath();ctx.arc(hx+fxo,hy+hr*0.72,hr*0.16,0.15*Math.PI,0.85*Math.PI);ctx.stroke();
     }else{ /* cat */
       ctx.fillStyle=furLight;
       ell(hx+fxo,hy+hr*0.44,hr*0.4,hr*0.3,0);ctx.fill();
