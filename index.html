@@ -166,21 +166,126 @@ const key=(x,y)=>x+','+y;
 const rnd=n=>Math.floor(Math.random()*n);
 
 /* ================= 맵/판정 (순수 로직) ================= */
-function genMap(){
-  for(let attempt=0;attempt<200;attempt++){
-    const g=new Array(W*H).fill(0);
-    const clear=new Set();
-    for(const s of SPAWNS){
-      clear.add(key(s.x,s.y));
-      for(const d of [[1,0],[-1,0],[0,1],[0,-1]]){
-        const x=s.x+d[0],y=s.y+d[1];
-        if(x>=0&&x<W&&y>=0&&y<H)clear.add(key(x,y));
-      }
+/* 맵 생성: 장애물을 무작위로 흩뿌리지 않고 테마별 패턴 템플릿으로 배치한다.
+   격자 값: 0 빈칸, 1 상자(부서짐), 2 테마 오브젝트, 3 레고 블록, 4 보조 오브젝트(둥근 나무 등).
+   레고 블록은 벽처럼 이어지는 구간에만 나오고, 테마에 안 맞는 맵(숲/정원)에서는 아예 안 나온다.
+   패턴은 좌우 대칭이 기본이라 질서 있게 보이고, 템플릿 선택/간격/틈 위치가 매번 달라진다. */
+function genMap(themeIdx){
+  const clear=new Set();
+  for(const s of SPAWNS){
+    clear.add(key(s.x,s.y));
+    for(const d of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const x=s.x+d[0],y=s.y+d[1];
+      if(x>=0&&x<W&&y>=0&&y<H)clear.add(key(x,y));
     }
+  }
+  const pick=a=>a[rnd(a.length)];
+  for(let attempt=0;attempt<60;attempt++){
+    const solids=new Map(); // key -> 격자값(2/3/4)
+    const put=(x,y,t)=>{
+      if(x<0||x>=W||y<0||y>=H||clear.has(key(x,y)))return;
+      solids.set(key(x,y),t||2);
+    };
+    const sym=(x,y,t)=>{put(x,y,t);put(W-1-x,y,t);};           // 좌우 대칭 쌍
+    const hline=(y,x0,x1,t)=>{for(let x=x0;x<=x1;x++)put(x,y,t);};
+    const vline=(x,y0,y1,t)=>{for(let y=y0;y<=y1;y++)put(x,y,t);};
+    const symHline=(y,x0,x1,t)=>{hline(y,x0,x1,t);hline(y,W-1-x1,W-1-x0,t);};
+    const symVline=(x,y0,y1,t)=>{vline(x,y0,y1,t);vline(W-1-x,y0,y1,t);};
+    /* 패턴 가족들. wall=벽 구간에 쓸 값(3 블록/4 보조/2 본체), alt=보조 오브젝트 사용 여부 */
+    const P={
+      // 격자 기둥: 일정 간격으로 기둥이 서는 고전 배치
+      pillars(wall,alt){
+        const xs=pick([[2,4,6,8,10],[1,3,5,7,9,11],[2,5,7,10]]);
+        const ys=pick([[2,4,6,8,10,12],[3,5,7,9,11],[2,5,7,9,12]]);
+        xs.forEach((x,i)=>ys.forEach((y,j)=>put(x,y,alt&&(i+j)%2?4:2)));
+      },
+      // 가로 벽 줄: 좌우 대칭 구간이 줄지어 서고 가운데/양끝에 틈이 있다
+      rows(wall,alt){
+        const ys=pick([[3,7,11],[2,6,10],[4,8,12],[3,6,9,12]]);
+        const seg=pick([[1,4],[0,3],[1,3],[2,4]]);
+        for(const y of ys)symHline(y,seg[0],seg[1],wall);
+        // 줄 사이 기둥으로 리듬을 준다
+        for(let i=0;i<ys.length-1;i++){
+          const y=Math.floor((ys[i]+ys[i+1])/2);
+          sym(2,y,alt?4:2);sym(10,y,alt?4:2);put(6,y,2);
+        }
+      },
+      // 세로 벽 레인: 양쪽에 세로 구간이 서고 가운데가 열린다
+      lanes(wall,alt){
+        const x=pick([3,2,4]);
+        const spans=pick([[[2,5],[9,12]],[[1,4],[7,10],[12,13]],[[3,6],[8,11]]]);
+        for(const[a,b]of spans)symVline(x,a,b,wall);
+        for(const y of pick([[3,7,11],[2,7,12],[5,9]]))put(6,y,2);
+        sym(6-x+ (x===2?4:0),7,alt?4:2);
+      },
+      // 액자 테두리: 안쪽 사각 테두리(중간마다 틈) + 안쪽 기둥
+      frame(wall,alt){
+        const x0=pick([2,1]),y0=pick([2,3]),x1=W-1-x0,y1=H-1-y0;
+        for(let x=x0;x<=x1;x++){if(x!==6){put(x,y0,wall);put(x,y1,wall);}}
+        for(let y=y0;y<=y1;y++){if(y!==7){put(x0,y,wall);put(x1,y,wall);}}
+        sym(4,4,alt?4:2);sym(4,10,alt?4:2);put(6,7,2);
+      },
+      // 구역 클러스터: 네 구역에 2x2 덩어리가 대칭으로 모인다
+      clusters(wall,alt){
+        const spots=pick([[[1,2],[1,10]],[[2,2],[2,11]],[[1,3],[1,9]],[[2,3],[2,9]]]);
+        for(const[cx,cy]of spots){
+          // 덩어리 안쪽 모서리는 본체, 바깥은 보조로 섞어 구역처럼 보이게
+          sym(cx,cy,alt?4:2);sym(cx+1,cy,2);sym(cx,cy+1,2);sym(cx+1,cy+1,alt?4:2);
+        }
+        put(6,pick([3,4]),2);put(6,pick([10,11]),2);symHline(7,4,5,wall); // 가운데 벽 구간(중앙 통로만 비움)
+      },
+      // 대각 계단: 모서리에서 중심으로 계단처럼 이어진다
+      diag(wall,alt){
+        const n=pick([3,4]);
+        for(let i=0;i<n;i++){
+          const t=alt&&i%2?4:2;
+          sym(2+i,2+i,t);sym(2+i,12-i,t);
+        }
+        put(6,7,2);sym(6,3,wall);sym(6,11,wall);sym(2,7,alt?4:2);put(6,5,alt?4:2);put(6,9,alt?4:2);
+      },
+      // 십자 구역: 가운데 십자 통로를 비우고 네 구역에 줄을 세운다 (마을용)
+      villageQuad(){
+        // 도로(x=6, y=7) 양옆에 블록 벽 구간이 건물 담처럼 이어진다
+        const wx=pick([4,3]);
+        symVline(wx,2,4,3);symVline(wx,10,12,3);
+        // 네 구역: 집(2)과 나무(4)가 모인 동네
+        for(const cy of pick([[2,11],[3,10]])){
+          sym(1,cy,2);sym(2,cy,4);sym(1,cy+1,4);sym(2,cy+1,2);
+          sym(10,cy,4);
+        }
+        const ty=pick([[6,8],[5,9]]);sym(1,ty[0],4);sym(1,ty[1],4);put(6,3,4);put(6,11,4);
+      },
+      villageRows(){
+        // 집 줄과 나무 줄이 번갈아 서고, 블록은 담 구간으로만
+        for(const y of pick([[2,6,10],[3,8,12]])){
+          sym(1,y,2);sym(2,y,4);sym(3,y,2);
+        }
+        symHline(5,1,3,3);symHline(9,1,3,3);
+        put(6,7,4);sym(5,12,4);
+      }
+    };
+    /* 테마별 패턴 구성: [패턴, 벽 값, 보조 사용]
+       숲/정원은 레고 블록 없이 나무/꽃 중심으로, 공장/산업은 블록 벽 중심 */
+    const PLAN=[
+      [['pillars',2,1],['rows',4,1],['clusters',4,1],['diag',4,1]],          // 숲: 나무 기둥/줄/숲무리
+      [['rows',3,0],['frame',3,0],['lanes',3,0],['pillars',2,0]],            // 주황 공장: 블록 벽+톱니 기둥
+      [['frame',4,1],['rows',4,1],['pillars',2,1],['clusters',4,1]],         // 정원: 꽃밭 테두리/줄
+      [['villageQuad'],['villageRows'],['clusters',3,1]],                    // 마을: 도로 십자+집/나무 구역, 블록은 담
+      [['pillars',2,1],['rows',2,1],['frame',3,1],['clusters',4,1]],         // 눈마을: 소나무 줄+눈블록 테두리
+      [['clusters',2,0],['diag',2,0],['pillars',2,0],['rows',3,0]],          // 사막: 선인장 무리, 블록은 유적 벽 줄
+      [['lanes',3,0],['frame',3,0],['rows',3,0],['pillars',2,0]],            // 산업기지: 블록 벽+탱크 기둥
+      [['rows',2,0],['frame',3,0],['clusters',2,0],['pillars',2,0]],         // 해변: 야자 줄, 블록은 오두막 벽 테두리
+      [['diag',2,0],['pillars',2,0],['lanes',3,0],['clusters',2,0]]          // 광산: 바위 맥/기둥, 블록은 갱도 벽
+    ];
+    const plan=pick(PLAN[themeIdx]||PLAN[0]);
+    P[plan[0]](plan[1],plan[2]);
+    const g=new Array(W*H).fill(0);
+    for(const[k,t]of solids){const[x,y]=k.split(',').map(Number);g[y*W+x]=t;}
+    // 상자 채우기: 빽빽하게 채우되 가운데 십자 통로는 조금 비워 길이 보이게
     for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-      if(clear.has(key(x,y)))continue;
-      const r=Math.random();
-      g[y*W+x]= r<0.16?2 : r<0.93?1 : 0;
+      if(g[y*W+x]!==0||clear.has(key(x,y)))continue;
+      const lane=(x===6||y===7);
+      g[y*W+x]=Math.random()<(lane?0.7:0.85)?1:0;
     }
     // 안 부서지는 장애물만으로 길이 끊기지 않는지 확인(상자는 깨면 열림)
     const seen=new Set([key(SPAWNS[0].x,SPAWNS[0].y)]);
@@ -189,12 +294,12 @@ function genMap(){
       const c=q.pop();
       for(const d of [[1,0],[-1,0],[0,1],[0,-1]]){
         const x=c.x+d[0],y=c.y+d[1];
-        if(x<0||x>=W||y<0||y>=H||seen.has(key(x,y))||g[y*W+x]===2)continue;
+        if(x<0||x>=W||y<0||y>=H||seen.has(key(x,y))||g[y*W+x]>=2)continue;
         seen.add(key(x,y));q.push({x,y});
       }
     }
     let ok=true;
-    for(let i=0;i<W*H;i++)if(g[i]!==2&&!seen.has(key(i%W,Math.floor(i/W)))){ok=false;break;}
+    for(let i=0;i<W*H;i++)if(g[i]<2&&!seen.has(key(i%W,Math.floor(i/W)))){ok=false;break;}
     if(ok)return g;
   }
   return new Array(W*H).fill(0);
@@ -208,7 +313,7 @@ function blastCalc(grid,gx,gy,range){
       const x=gx+dx*i,y=gy+dy*i;
       if(x<0||x>=W||y<0||y>=H)break;
       const t=grid[y*W+x];
-      if(t===2)break;
+      if(t>=2)break;
       cells.push({x,y});arms[name]=i;
       if(t===1){boxes.push({x,y});break;}
     }
@@ -566,7 +671,7 @@ function startGame(){
   }
   players.sort((a,b)=>a.slot-b.slot);
   const themeIdx=lobby.mapSel==='random'?rnd(THEMES.length):Number(lobby.mapSel);
-  G={phase:'game',themeIdx,grid:genMap(),items:{},balloons:[],blasts:[],
+  G={phase:'game',themeIdx,grid:genMap(themeIdx),items:{},balloons:[],blasts:[],
      players,winner:null,total:players.length,nextBalloonId:1,hitDone:new Set()};
   optimistic=[];renderPos={};
   for(const p of players)renderPos[p.slot]={x:p.x,y:p.y};
@@ -1070,7 +1175,7 @@ function drawFloorTile(theme,x,y){
   const base=(x+y)%2?theme.floorA:theme.floorB;
   const h1=hash2(x,y,theme.pat.length),h2=hash2(x,y,7),h3=hash2(x,y,13);
   // 마을: 일부 칸은 회색 도로 + 흰 차선/횡단보도
-  if(theme.pat==='village'&&h1<0.30){
+  if(theme.pat==='village'&&(x===6||y===7)){ // 가운데 십자 도로
     const ag=ctx.createLinearGradient(px,py,px,py+s);
     ag.addColorStop(0,(x+y)%2?'#adadad':'#a2a2a2');ag.addColorStop(1,(x+y)%2?'#969696':'#8d8d8d');
     ctx.fillStyle=ag;ctx.fillRect(px,py,s,s);
@@ -1079,13 +1184,13 @@ function drawFloorTile(theme,x,y){
     ctx.fillStyle='rgba(255,255,255,.10)';ctx.fillRect(px,py,s,s*0.07);
     ctx.fillStyle='rgba(0,0,0,.14)';ctx.fillRect(px,py+s*0.93,s,s*0.07);
     ctx.fillStyle='rgba(255,255,255,.94)';
-    if(h2<0.28){ // 횡단보도 줄무늬
+    if(x===6&&y===7){ // 교차로 횡단보도
       for(let i=0;i<3;i++){
         rr(px+s*(0.1+i*0.3),py+s*0.15,s*0.17,s*0.7,s*0.03);ctx.fill();
         ctx.fillStyle='rgba(0,0,0,.08)';ctx.fillRect(px+s*(0.1+i*0.3),py+s*0.78,s*0.17,s*0.07);
         ctx.fillStyle='rgba(255,255,255,.94)';
       }
-    }else if(h2<0.64){ // 세로 차선
+    }else if(x===6){ // 세로 도로 차선
       rr(px+s*0.44,py+s*0.12,s*0.12,s*0.3,s*0.05);ctx.fill();
       rr(px+s*0.44,py+s*0.58,s*0.12,s*0.3,s*0.05);ctx.fill();
     }else{ // 가로 차선
@@ -1291,7 +1396,7 @@ function drawLegoBlock(theme,x,y){
     industry:['#ff6a00','#5b7a8a','#ffc400'],beach:['#ff4f6d','#ff7a1a','#00c2a8'],
     mine:['#b04dff','#7c3aed','#5b7a8a']};
   const pal=pals[theme.pat]||pals.village;
-  const col=pal[Math.floor(hash2(x,y,31)*pal.length)];
+  const col=pal[(x+y)%pal.length]; // 벽 구간에서 색이 규칙적으로 번갈아 나온다
   const ix=px+s*0.01,iw=s*0.9,sideW=s*0.08;
   const topY=py-s*0.06,midY=py+s*0.44,botY=py+s*0.99;
   // 오른쪽 옆면 (어둡게)
@@ -1553,14 +1658,12 @@ function drawHouse(theme,x,y){
   ctx.fillStyle='rgba(255,255,255,.8)';circ(cx+s*0.056,by-s*0.25,s*0.01);ctx.fill();
   ctx.fillStyle='#b8a88e';rr(cx-s*0.16,by-s*0.045,s*0.32,s*0.045,s*0.015);ctx.fill();
 }
-function drawDeco(theme,x,y){
+function drawDeco(theme,x,y,force){
   const cx=x*tile+tile/2,by=y*tile+tile*0.94,s=tile;
   ctx.lineCap='round';ctx.lineJoin='round';
-  const v=hash2(x,y,99);
-  if(v>0.8){drawLegoBlock(theme,x,y);return;}
-  if((theme.deco==='house'||theme.deco==='tree')&&v>0.52){drawRoundTree(theme,x,y,false);return;}
-  if(theme.deco==='pine'&&v>0.58){drawRoundTree(theme,x,y,true);return;}
-  if(theme.deco==='flower'&&v>0.62){drawRoundTree(theme,x,y,false);return;}
+  // 보조 오브젝트(격자값 4)는 둥근 나무, 본체(2)는 테마 오브젝트로 고정해 배치가 질서 있게 보인다
+  if(force==='alt'&&(theme.deco==='house'||theme.deco==='tree'||theme.deco==='flower')){drawRoundTree(theme,x,y,false);return;}
+  if(force==='alt'&&theme.deco==='pine'){drawRoundTree(theme,x,y,true);return;}
   if(theme.deco==='tree'||theme.deco==='pine'){
     drawPine(theme,x,y,theme.deco==='pine');
   }else if(theme.deco==='palm'){
@@ -1739,9 +1842,9 @@ function drawDeco(theme,x,y){
     cry(0.26,-0.14,1,theme.accent);cry(-0.32,-0.06,0.72,'#67e8f9');cry(0.04,-0.56,0.62,'#fbbf24');
   }
 }
-function drawSolid(theme,x,y){
+function drawSolid(theme,x,y,t){
   const px=x*tile,py=y*tile,s=tile;
-  if(hash2(x,y,99)>0.8){drawDeco(theme,x,y);return;} // 블록은 받침 없이 그 자체로
+  if(t===3){drawLegoBlock(theme,x,y);return;} // 블록은 벽 구간에만, 받침 없이 그 자체로
   // 레고 베이스플레이트 받침 (상자와 확실히 구분되는 어두운 판)
   const baseG=ctx.createLinearGradient(px,py+s*0.78,px,py+s);
   baseG.addColorStop(0,shade(theme.solidDark==='#5b3a1e'?'#8a6a4a':theme.solidDark,0.3));
@@ -1759,7 +1862,7 @@ function drawSolid(theme,x,y){
   // 오브젝트가 칸 위로 풍성하게 솟도록 세로로 키워 그린다 (받침 위치는 고정)
   ctx.save();
   ctx.translate(px+s/2,py+s*0.82);ctx.scale(1.13,1.3);ctx.translate(-(px+s/2),-(py+s*0.82));
-  drawDeco(theme,x,y);
+  drawDeco(theme,x,y,t===4?'alt':'main');
   ctx.restore();
 }
 
@@ -2260,7 +2363,7 @@ function cellSprite(kind,theme,x,y){
   let sp=spriteCache[key];
   if(sp)return sp;
   const s=tile,dpr=boardDpr;
-  const big=kind==='solid';
+  const big=kind.startsWith('solid');
   const w=big?s*1.7:s,h=big?s*2.15:s,ox=big?s*0.35:0,oy=big?s*1.15:0;
   const c=document.createElement('canvas');
   c.width=Math.ceil(w*dpr);c.height=Math.ceil(h*dpr);
@@ -2270,7 +2373,7 @@ function cellSprite(kind,theme,x,y){
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   if(kind==='floor')drawFloorTile(theme,x,y);
   else if(kind==='box')drawBox(theme,x,y);
-  else drawSolid(theme,x,y);
+  else drawSolid(theme,x,y,Number(kind.slice(5))||2);
   ctx=mainCtx;
   sp=spriteCache[key]={c,w,h,ox,oy};
   return sp;
@@ -2309,7 +2412,7 @@ function renderStaticBoard(theme){
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
     const t=G.grid[y*W+x];
     if(t===1){const sp=cellSprite('box',theme,x,y);ctx.drawImage(sp.c,x*tile,y*tile,tile,tile);}
-    else if(t===2){const sp=cellSprite('solid',theme,x,y);ctx.drawImage(sp.c,x*tile-sp.ox,y*tile-sp.oy,sp.w,sp.h);}
+    else if(t>=2){const sp=cellSprite('solid'+t,theme,x,y);ctx.drawImage(sp.c,x*tile-sp.ox,y*tile-sp.oy,sp.w,sp.h);}
   }
   ctx=mainCtx;
 }
