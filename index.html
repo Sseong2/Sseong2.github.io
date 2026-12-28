@@ -1156,7 +1156,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229i';
+const APP_V='20261229j';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -3798,58 +3798,155 @@ function drawBlast(bl,now){
 }
 function drawItem(type,x,y,now){
   const px=x*tile,py=y*tile,s=tile;
-  const bob=Math.sin(now/280+(x+y)*1.3)*s*0.045;
-  const top=py+s*0.13+bob;
-  const edge=type==='balloon'?'#0284c7':type==='range'?'#0891b2':'#ea580c';
-  const g=ctx.createLinearGradient(px,top,px,top+s*0.74);
-  g.addColorStop(0,'#ffffff');g.addColorStop(1,'#fef3c7');
-  ctx.fillStyle=g;
-  rr(px+s*0.11,top,s*0.78,s*0.74,s*0.2);ctx.fill();
-  ctx.strokeStyle=edge;ctx.lineWidth=Math.max(2,s*0.07);ctx.stroke();
-  ctx.fillStyle='rgba(255,255,255,.75)';
-  ell(px+s*0.32,top+s*0.13,s*0.15,s*0.06,-0.35);ctx.fill();
-  const cx=px+s/2,cy=top+s*0.4;
+  const phase=now/620+(x*1.7+y*2.3);
+  const bob=Math.sin(phase)*s*0.055;
+  const cx=px+s/2,cy=py+s*0.52+bob;
+  ctx.save();
   ctx.lineCap='round';ctx.lineJoin='round';
+
+  // 테두리/카드 없이 아이템 자체만 둥실 떠 있게 그린다.
+  // 배경과 헷갈리지 않게 아주 옅은 빛무리만 깔고, 외곽선은 두르지 않는다.
+  const glowCol=type==='balloon'?'rgba(96,165,250,':type==='range'?'rgba(125,211,252,':'rgba(248,113,113,';
+  const glow=ctx.createRadialGradient(cx,cy,s*0.04,cx,cy,s*0.48);
+  glow.addColorStop(0,glowCol+'0.30)');
+  glow.addColorStop(0.62,glowCol+'0.13)');
+  glow.addColorStop(1,glowCol+'0)');
+  ctx.fillStyle=glow;circ(cx,cy,s*0.48);ctx.fill();
+
   if(type==='balloon'){
-    const bg=ctx.createRadialGradient(cx-s*0.07,cy-s*0.12,s*0.03,cx,cy,s*0.24);
-    bg.addColorStop(0,'#bae6fd');bg.addColorStop(1,'#0369a1');
-    ctx.fillStyle=bg;ell(cx,cy-s*0.03,s*0.19,s*0.22);ctx.fill();
-    ctx.fillStyle='rgba(255,255,255,.9)';ell(cx-s*0.07,cy-s*0.12,s*0.05,s*0.08,-0.5);ctx.fill();
-    ctx.fillStyle='#0369a1';
-    poly([[cx-s*0.06,cy+s*0.18],[cx+s*0.06,cy+s*0.18],[cx,cy+s*0.27]]);ctx.fill();
-    ctx.fillStyle='#fff';ctx.font='900 '+Math.round(s*0.3)+'px sans-serif';
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('+',cx,cy+s*0.02);
-  }else if(type==='range'){
-    ctx.fillStyle='#0ea5e9';
+    // 파란 풍선: 위로 둥글고 아래 매듭이 있는 풍선 모양
+    const sway=Math.sin(phase*0.82)*s*0.018;
+    const bx=cx+sway,by=cy-s*0.08;
+    const bg=ctx.createRadialGradient(bx-s*0.13,by-s*0.18,s*0.04,bx,by,s*0.42);
+    bg.addColorStop(0,'#dbeafe');
+    bg.addColorStop(0.34,'#60a5fa');
+    bg.addColorStop(0.78,'#2563eb');
+    bg.addColorStop(1,'#1d4ed8');
+    ctx.fillStyle=bg;
     ctx.beginPath();
-    ctx.moveTo(cx,cy-s*0.26);
-    ctx.quadraticCurveTo(cx+s*0.2,cy+s*0.02,cx+s*0.17,cy+s*0.12);
-    ctx.arc(cx,cy+s*0.1,s*0.17,0,Math.PI,false);
-    ctx.quadraticCurveTo(cx-s*0.2,cy+s*0.02,cx,cy-s*0.26);
+    ctx.moveTo(bx,by+s*0.34);
+    ctx.bezierCurveTo(bx-s*0.34,by+s*0.18,bx-s*0.34,by-s*0.24,bx-s*0.16,by-s*0.35);
+    ctx.bezierCurveTo(bx-s*0.05,by-s*0.43,bx+s*0.08,by-s*0.43,bx+s*0.18,by-s*0.34);
+    ctx.bezierCurveTo(bx+s*0.35,by-s*0.2,bx+s*0.33,by+s*0.19,bx,by+s*0.34);
     ctx.fill();
-    ctx.fillStyle='rgba(255,255,255,.9)';ell(cx-s*0.06,cy+s*0.05,s*0.045,s*0.08,-0.4);ctx.fill();
-    ctx.strokeStyle='#0369a1';ctx.lineWidth=Math.max(1.6,s*0.05);
-    seg(cx-s*0.3,cy+s*0.02,cx-s*0.22,cy+s*0.02);
-    seg(cx+s*0.22,cy+s*0.02,cx+s*0.3,cy+s*0.02);
-  }else{
-    // 운동화
-    ctx.fillStyle='#f97316';
+    // 매듭과 짧은 실
+    ctx.fillStyle='#1e40af';
+    poly([[bx-s*0.075,by+s*0.325],[bx+s*0.075,by+s*0.325],[bx,by+s*0.43]]);ctx.fill();
+    ctx.strokeStyle='rgba(30,64,175,.78)';ctx.lineWidth=Math.max(1.4,s*0.035);
     ctx.beginPath();
-    ctx.moveTo(cx-s*0.28,cy+s*0.14);
-    ctx.lineTo(cx-s*0.28,cy-s*0.14);
-    ctx.quadraticCurveTo(cx-s*0.1,cy-s*0.16,cx+s*0.02,cy-s*0.02);
-    ctx.quadraticCurveTo(cx+s*0.2,cy+s*0.05,cx+s*0.3,cy+s*0.08);
-    ctx.lineTo(cx+s*0.3,cy+s*0.14);
-    ctx.closePath();ctx.fill();
-    ctx.fillStyle='#fff';rr(cx-s*0.3,cy+s*0.13,s*0.62,s*0.1,s*0.045);ctx.fill();
-    ctx.strokeStyle='#c2410c';ctx.lineWidth=Math.max(1.2,s*0.04);ctx.stroke();
-    ctx.strokeStyle='#fff';ctx.lineWidth=Math.max(1.6,s*0.05);
-    seg(cx-s*0.16,cy-s*0.08,cx-s*0.05,cy-s*0.02);
-    seg(cx-s*0.08,cy-s*0.11,cx+s*0.03,cy-s*0.04);
-    ctx.strokeStyle='rgba(234,88,12,.65)';
-    seg(cx-s*0.38,cy-s*0.12,cx-s*0.3,cy-s*0.12);
-    seg(cx-s*0.4,cy+s*0.0,cx-s*0.3,cy+s*0.0);
+    ctx.moveTo(bx,by+s*0.43);
+    ctx.quadraticCurveTo(bx-s*0.09,by+s*0.5,bx+s*0.015,by+s*0.57);
+    ctx.stroke();
+    // 반사광
+    ctx.fillStyle='rgba(255,255,255,.92)';
+    ell(bx-s*0.14,by-s*0.17,s*0.075,s*0.15,-0.48);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.68)';
+    circ(bx+s*0.14,by-s*0.24,s*0.035);ctx.fill();
+    ell(bx+s*0.17,by+s*0.1,s*0.045,s*0.1,-0.35);ctx.fill();
+  }else if(type==='range'){
+    // 하늘색 물방울
+    const sway=Math.sin(phase*0.9+0.7)*s*0.014;
+    const dx=cx+sway,dy=cy-s*0.015;
+    const dg=ctx.createRadialGradient(dx-s*0.12,dy-s*0.08,s*0.04,dx,dy+s*0.08,s*0.43);
+    dg.addColorStop(0,'#f0f9ff');
+    dg.addColorStop(0.32,'#bae6fd');
+    dg.addColorStop(0.72,'#38bdf8');
+    dg.addColorStop(1,'#0284c7');
+    ctx.fillStyle=dg;
+    ctx.beginPath();
+    ctx.moveTo(dx,dy-s*0.42);
+    ctx.bezierCurveTo(dx+s*0.08,dy-s*0.25,dx+s*0.31,dy-s*0.02,dx+s*0.31,dy+s*0.13);
+    ctx.bezierCurveTo(dx+s*0.31,dy+s*0.34,dx+s*0.16,dy+s*0.43,dx,dy+s*0.43);
+    ctx.bezierCurveTo(dx-s*0.17,dy+s*0.43,dx-s*0.31,dy+s*0.33,dx-s*0.31,dy+s*0.13);
+    ctx.bezierCurveTo(dx-s*0.31,dy-s*0.02,dx-s*0.08,dy-s*0.25,dx,dy-s*0.42);
+    ctx.fill();
+    // 안쪽 물결/반사광
+    ctx.strokeStyle='rgba(255,255,255,.72)';ctx.lineWidth=Math.max(1.5,s*0.045);
+    ctx.beginPath();ctx.arc(dx,dy+s*0.13,s*0.2,0.18*Math.PI,0.82*Math.PI);ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,.94)';
+    ell(dx-s*0.12,dy+s*0.02,s*0.055,s*0.13,-0.42);ctx.fill();
+    circ(dx+s*0.13,dy+s*0.23,s*0.04);ctx.fill();
+    ctx.fillStyle='rgba(224,242,254,.82)';
+    circ(dx-s*0.03,dy+s*0.29,s*0.032);ctx.fill();
+  }else{
+    // 빨간 신발: 옆모습 운동화
+    const tilt=Math.sin(phase*0.86+1.1)*0.045;
+    ctx.translate(cx,cy);ctx.rotate(tilt);ctx.translate(-cx,-cy);
+    const sg=ctx.createLinearGradient(cx-s*0.4,cy-s*0.28,cx+s*0.42,cy+s*0.25);
+    sg.addColorStop(0,'#fca5a5');
+    sg.addColorStop(0.28,'#ef4444');
+    sg.addColorStop(0.78,'#dc2626');
+    sg.addColorStop(1,'#991b1b');
+    ctx.fillStyle=sg;
+    ctx.beginPath();
+    ctx.moveTo(cx-s*0.4,cy+s*0.16);
+    ctx.lineTo(cx-s*0.4,cy-s*0.2);
+    ctx.quadraticCurveTo(cx-s*0.39,cy-s*0.31,cx-s*0.27,cy-s*0.3);
+    ctx.quadraticCurveTo(cx-s*0.16,cy-s*0.29,cx-s*0.08,cy-s*0.17);
+    ctx.quadraticCurveTo(cx+s*0.02,cy-s*0.03,cx+s*0.18,cy+s*0.03);
+    ctx.quadraticCurveTo(cx+s*0.36,cy+s*0.08,cx+s*0.43,cy+s*0.13);
+    ctx.quadraticCurveTo(cx+s*0.46,cy+s*0.19,cx+s*0.4,cy+s*0.2);
+    ctx.lineTo(cx-s*0.34,cy+s*0.2);
+    ctx.quadraticCurveTo(cx-s*0.4,cy+s*0.2,cx-s*0.4,cy+s*0.16);
+    ctx.fill();
+    // 발목 입구와 뒤꿈치/앞코 밝은 부분
+    ctx.fillStyle='#7f1d1d';
+    ell(cx-s*0.25,cy-s*0.285,s*0.13,s*0.055,-0.08);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.88)';
+    ctx.beginPath();
+    ctx.moveTo(cx+s*0.25,cy+s*0.055);
+    ctx.quadraticCurveTo(cx+s*0.4,cy+s*0.09,cx+s*0.44,cy+s*0.14);
+    ctx.quadraticCurveTo(cx+s*0.45,cy+s*0.2,cx+s*0.38,cy+s*0.2);
+    ctx.lineTo(cx+s*0.22,cy+s*0.2);
+    ctx.quadraticCurveTo(cx+s*0.24,cy+s*0.12,cx+s*0.25,cy+s*0.055);
+    ctx.fill();
+    // 신발끈
+    ctx.strokeStyle='#fff7ed';ctx.lineWidth=Math.max(1.8,s*0.052);
+    seg(cx-s*0.17,cy-s*0.17,cx-s*0.045,cy-s*0.075);
+    seg(cx-s*0.085,cy-s*0.19,cx+s*0.045,cy-s*0.085);
+    seg(cx-s*0.005,cy-s*0.14,cx+s*0.12,cy-s*0.045);
+    // 옆줄
+    ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=Math.max(2,s*0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx-s*0.39,cy+s*0.02);
+    ctx.quadraticCurveTo(cx-s*0.12,cy+s*0.1,cx+s*0.2,cy+s*0.12);
+    ctx.stroke();
+    // 밑창
+    const sole=ctx.createLinearGradient(cx,cy+s*0.18,cx,cy+s*0.34);
+    sole.addColorStop(0,'#ffffff');sole.addColorStop(1,'#cbd5e1');
+    ctx.fillStyle=sole;
+    ctx.beginPath();
+    ctx.moveTo(cx-s*0.43,cy+s*0.19);
+    ctx.lineTo(cx+s*0.4,cy+s*0.19);
+    ctx.quadraticCurveTo(cx+s*0.48,cy+s*0.2,cx+s*0.46,cy+s*0.28);
+    ctx.quadraticCurveTo(cx+s*0.44,cy+s*0.34,cx+s*0.34,cy+s*0.34);
+    ctx.lineTo(cx-s*0.36,cy+s*0.34);
+    ctx.quadraticCurveTo(cx-s*0.45,cy+s*0.34,cx-s*0.45,cy+s*0.26);
+    ctx.quadraticCurveTo(cx-s*0.45,cy+s*0.2,cx-s*0.43,cy+s*0.19);
+    ctx.fill();
+    ctx.strokeStyle='rgba(100,116,139,.55)';ctx.lineWidth=Math.max(1.1,s*0.028);
+    seg(cx-s*0.34,cy+s*0.275,cx+s*0.36,cy+s*0.275);
   }
+
+  // 반짝임: 네 갈래 별빛이 시간차로 커졌다 작아진다.
+  const sparks=[[-0.36,-0.34,0],[0.37,-0.27,1.7],[-0.34,0.3,3.1],[0.35,0.32,4.4]];
+  for(const[ox,oy,off]of sparks){
+    const tw=(Math.sin(now/310+off+(x+y)*0.9)+1)/2;
+    const r=s*(0.035+tw*0.055);
+    const sx=px+s*(0.5+ox),sy=py+s*(0.5+oy)+bob*0.55;
+    ctx.globalAlpha=0.28+tw*0.72;
+    ctx.fillStyle=tw>0.72?'#ffffff':'#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(sx,sy-r*1.8);
+    ctx.quadraticCurveTo(sx+r*0.28,sy-r*0.28,sx+r*1.8,sy);
+    ctx.quadraticCurveTo(sx+r*0.28,sy+r*0.28,sx,sy+r*1.8);
+    ctx.quadraticCurveTo(sx-r*0.28,sy+r*0.28,sx-r*1.8,sy);
+    ctx.quadraticCurveTo(sx-r*0.28,sy-r*0.28,sx,sy-r*1.8);
+    ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.95)';
+    circ(sx,sy,Math.max(1,r*0.32));ctx.fill();
+  }
+  ctx.restore();
 }
 
 /* ---- 캐릭터 ---- */
