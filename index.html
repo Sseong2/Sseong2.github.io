@@ -123,6 +123,19 @@ window.__peerFallback=function(){
     #bombBtn{width:min(27vw,104px);height:min(27vw,104px);font-size:42px}
     .chip{font-size:10.5px}.chip .cn{font-size:12.5px}
   }
+  #netBanner{position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(15,23,42,.94);color:#f1f5f9;border:2px solid #38bdf8;padding:9px 16px;border-radius:999px;font-weight:900;font-size:14px;display:none;z-index:60;max-width:94vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .soundBtn{flex:0 0 auto;width:44px;height:44px;border-radius:14px;border:3px solid #fff;background:rgba(255,255,255,.92);font-size:21px;cursor:pointer;font-family:inherit;padding:0}
+  #controlsMid{display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center}
+  #controlsMid .soundBtn{background:rgba(51,65,85,.95);border-color:#475569;width:48px;height:48px}
+  #exitBtn{flex:0 0 auto;border-radius:14px;border:3px solid #fda4af;background:rgba(76,5,25,.92);color:#ffe4e6;font-weight:900;font-size:15px;cursor:pointer;font-family:inherit;padding:10px 14px}
+  #confirmExit{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.66);z-index:70;padding:20px}
+  #confirmExit.on{display:flex}
+  #confirmBox{background:#fff;border:4px solid #f9a8d4;border-radius:24px;padding:22px;text-align:center;display:flex;flex-direction:column;gap:14px;max-width:340px;width:100%}
+  #confirmBox .ct{font-size:21px;font-weight:900;color:#334155}
+  #confirmBox .cs{font-size:14px;font-weight:700;color:#64748b;line-height:1.45}
+  #confirmBtns{display:flex;gap:9px}
+  #confirmBtns .btn{flex:1;padding:12px 6px;font-size:17px}
+  .badge.off{background:#e2e8f0;color:#64748b}
   #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#334155;color:#fff;padding:10px 18px;border-radius:999px;font-weight:800;font-size:15px;display:none;z-index:50;max-width:92vw;text-align:center}
 </style>
 </head>
@@ -135,7 +148,7 @@ window.__peerFallback=function(){
     <button class="btn pink" id="createBtn">방 만들기</button>
   </div>
   <div class="card">
-    <input type="text" id="codeInput" maxlength="4" placeholder="방 코드" autocomplete="off">
+    <input type="text" id="codeInput" maxlength="4" placeholder="방 코드 4자리" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
     <button class="btn" id="joinBtn">코드로 참가</button>
   </div>
   <div class="err" id="homeErr"></div>
@@ -145,7 +158,8 @@ window.__peerFallback=function(){
   <div class="title" id="lobbyTitle"></div>
   <div id="roomCodeRow">
     <div id="roomCode" title="눌러서 복사">----</div>
-    <div id="roomCodeHint">친구에게 알려주세요<br>눌러서 복사</div>
+    <div id="roomCodeHint">친구에게 코드를 알려주세요<br>눌러서 코드 복사</div>
+    <button class="soundBtn" id="soundBtnLobby" title="소리 켜기/끄기" aria-label="소리 켜기/끄기">🔊</button>
   </div>
   <div id="netStatus"></div>
   <div id="slots"></div>
@@ -179,10 +193,23 @@ window.__peerFallback=function(){
       <div class="arm right" data-dir="right">▶</div>
       <div class="arm down" data-dir="down">▼</div>
     </div>
+    <div id="controlsMid">
+      <button class="soundBtn" id="soundBtnGame" title="소리 켜기/끄기" aria-label="소리 켜기/끄기">🔊</button>
+      <button id="exitBtn">나가기</button>
+    </div>
     <button id="bombBtn">💧</button>
   </div>
 </div>
 
+<div id="netBanner"></div>
+<div id="confirmExit"><div id="confirmBox">
+  <div class="ct">게임에서 나갈까요?</div>
+  <div class="cs" id="confirmSub">나가면 이 방으로 다시 들어올 수 없어요.</div>
+  <div id="confirmBtns">
+    <button class="btn gray" id="confirmCancel">계속하기</button>
+    <button class="btn pink" id="confirmLeave">나가기</button>
+  </div>
+</div></div>
 <div id="toast"></div>
 
 <script>
@@ -500,15 +527,205 @@ let optimistic=[];   // guest optimistic balloons {id,gx,gy,until}
 let renderPos={};    // slot -> {x,y} smoothed
 let localMe=null;    // guest local player sim {x,y,passId}
 let joinTimer=null,hostTickTimer=null,guestSendTimer=null;
+let intentionalLeave=false,sessionRole=null,lastHostMsgAt=0,guestOutbox=[];
 const $=id=>document.getElementById(id);
 function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2600);}
-function show(id){for(const s of document.querySelectorAll('.screen'))s.classList.toggle('on',s.id===id);if(id==='game'){resizeBoard();requestAnimationFrame(()=>resizeBoard());}}
+function show(id){for(const s of document.querySelectorAll('.screen'))s.classList.toggle('on',s.id===id);if(id==='game'){resizeBoard();requestAnimationFrame(()=>resizeBoard());}if(id==='lobby'||id==='game')requestWakeLock();}
 function titleHTML(){
   const word='뿅뿅아케이드',cols=['#38bdf8','#f472b6','#facc15','#a78bfa','#4ade80','#fb923c'];
   return '<span class="drop">💧</span>'+[...word].map((c,i)=>'<span class="ch" style="color:'+cols[i%cols.length]+';transform:rotate('+((i%2?1:-1)*4)+'deg)">'+c+'</span>').join('')+'<span class="drop">💧</span>';
 }
 $('homeTitle').innerHTML=titleHTML();$('lobbyTitle').innerHTML=titleHTML();
 $('nickInput').value=localStorage.getItem('ppongName')||'';
+$('codeInput').value=(localStorage.getItem('ppongLastCode')||'').slice(0,4);
+
+/* ================= 소리 (WebAudio 합성, 외부 음원 없음) ================= */
+let soundOn=localStorage.getItem('ppongSound')!=='0';
+let audioCtx=null,masterGain=null,sfxCount=0;
+const sfxLastAt={};
+function ensureAudio(){
+  if(!soundOn)return null;
+  try{
+    if(!audioCtx){
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC)return null;
+      audioCtx=new AC();
+      const comp=audioCtx.createDynamicsCompressor();
+      comp.threshold.value=-18;comp.ratio.value=8;
+      masterGain=audioCtx.createGain();masterGain.gain.value=0.55;
+      masterGain.connect(comp);comp.connect(audioCtx.destination);
+    }
+    if(audioCtx.state==='suspended')audioCtx.resume();
+    return audioCtx;
+  }catch(e){return null;}
+}
+function sfxGate(kind,minGap){
+  if(!soundOn)return false;
+  const now=performance.now();
+  if(sfxLastAt[kind]&&now-sfxLastAt[kind]<minGap)return false;
+  sfxLastAt[kind]=now;
+  return !!ensureAudio();
+}
+function tone(type,f0,f1,dur,vol,delay){
+  const ctx=audioCtx,t=ctx.currentTime+(delay||0);
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.type=type;o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30,f1),t+dur);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol,t+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g);g.connect(masterGain);o.start(t);o.stop(t+dur+0.03);
+}
+function noiseBurst(dur,vol,fType,f0,f1,delay){
+  const ctx=audioCtx,t=ctx.currentTime+(delay||0);
+  const len=Math.max(1,(dur*ctx.sampleRate)|0);
+  const buf=ctx.createBuffer(1,len,ctx.sampleRate),ch=buf.getChannelData(0);
+  for(let i=0;i<len;i++)ch[i]=(Math.random()*2-1)*(1-i/len);
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const flt=ctx.createBiquadFilter();flt.type=fType;
+  flt.frequency.setValueAtTime(f0,t);
+  flt.frequency.exponentialRampToValueAtTime(Math.max(40,f1),t+dur);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol,t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(flt);flt.connect(g);g.connect(masterGain);src.start(t);
+}
+function volForSlot(slot){
+  if(slot==null||slot===mySlot)return 1;
+  let v=0.55;
+  try{
+    const me=G&&G.players.find(p=>p.slot===mySlot),o=G&&G.players.find(p=>p.slot===slot);
+    if(me&&o)v=Math.max(0.22,Math.min(0.62,0.85-Math.hypot(me.x-o.x,me.y-o.y)*0.055));
+    if(o&&o.isBot)v*=0.8;
+  }catch(e){}
+  return v;
+}
+function sfxPlace(slot){ // 뽁
+  if(!sfxGate('place',70))return;sfxCount++;
+  const v=0.5*volForSlot(slot);
+  tone('sine',640,170,0.13,v);
+  noiseBurst(0.06,v*0.35,'bandpass',900,500);
+}
+function sfxExplode(slot){ // 펑 + 물소리
+  if(!sfxGate('explode',90))return;sfxCount++;
+  const v=0.85*volForSlot(slot);
+  tone('sine',150,38,0.42,v);
+  noiseBurst(0.5,v*0.8,'lowpass',1600,180);
+  noiseBurst(0.38,v*0.45,'bandpass',700,2200,0.03);
+}
+function sfxItem(slot){
+  if(!sfxGate('item',90))return;sfxCount++;
+  const v=0.42*volForSlot(slot);
+  tone('sine',880,880,0.1,v);tone('sine',1318,1318,0.16,v,0.09);
+}
+function sfxBubble(slot){
+  if(!sfxGate('bubble',120))return;sfxCount++;
+  const v=0.5*volForSlot(slot);
+  tone('sine',320,940,0.28,v);
+  noiseBurst(0.22,v*0.4,'bandpass',600,1600);
+}
+function sfxDead(slot){
+  if(!sfxGate('dead',150))return;sfxCount++;
+  const v=0.5*volForSlot(slot);
+  tone('triangle',420,70,0.5,v);
+  noiseBurst(0.3,v*0.4,'lowpass',900,150,0.02);
+}
+function sfxWin(){
+  if(!sfxGate('win',400))return;sfxCount++;
+  [784,988,1175,1568].forEach((f,i)=>tone('sine',f,f,0.22,0.4,i*0.13));
+}
+function updateSoundBtns(){
+  for(const id of['soundBtnLobby','soundBtnGame']){
+    const b=$(id);if(b){b.textContent=soundOn?'🔊':'🔇';b.title=soundOn?'소리 끄기':'소리 켜기';}
+  }
+}
+function toggleSound(){
+  soundOn=!soundOn;
+  localStorage.setItem('ppongSound',soundOn?'1':'0');
+  updateSoundBtns();
+  if(soundOn){ensureAudio();sfxItem(mySlot);toast('소리 켜짐');}
+  else toast('소리 꺼짐');
+}
+$('soundBtnLobby').onclick=toggleSound;
+$('soundBtnGame').onclick=toggleSound;
+updateSoundBtns();
+// iOS 정책: 첫 터치/클릭/키 입력 때 오디오 활성화
+for(const ev of['pointerdown','touchstart','keydown']){
+  document.addEventListener(ev,()=>{if(soundOn)ensureAudio();},{passive:true});
+}
+
+/* ================= 화면 꺼짐 방지 ================= */
+let wakeLockObj=null;
+async function requestWakeLock(){
+  try{
+    if(!navigator.wakeLock||document.visibilityState!=='visible')return;
+    if(wakeLockObj)return;
+    wakeLockObj=await navigator.wakeLock.request('screen');
+    wakeLockObj.addEventListener('release',()=>{wakeLockObj=null;});
+  }catch(e){wakeLockObj=null;}
+}
+function releaseWakeLock(){
+  try{if(wakeLockObj)wakeLockObj.release();}catch(e){}
+  wakeLockObj=null;
+}
+
+/* ================= 세션 저장/복구 (창 전환·새로고침 대비) ================= */
+const SESSION_TTL=10*60*1000;
+function saveHostSession(){
+  if(!isHost||!roomCode)return;
+  try{
+    sessionStorage.setItem('ppongHostSession',JSON.stringify({
+      role:'host',code:roomCode,name:myName,lobby,
+      G:G?serializeFullG():null,ts:Date.now()}));
+    sessionStorage.removeItem('ppongGuestSession');
+  }catch(e){}
+}
+function saveGuestSession(){
+  if(isHost||!roomCode||mySlot<0)return;
+  try{
+    sessionStorage.setItem('ppongGuestSession',JSON.stringify({
+      role:'guest',code:roomCode,slot:mySlot,name:myName,gid:myGuestId,ts:Date.now()}));
+    sessionStorage.removeItem('ppongHostSession');
+  }catch(e){}
+}
+function clearSessions(){
+  try{sessionStorage.removeItem('ppongHostSession');sessionStorage.removeItem('ppongGuestSession');}catch(e){}
+}
+function serializeFullG(){
+  return{phase:G.phase,themeIdx:G.themeIdx,grid:[...G.grid],items:G.items,
+    players:G.players.map(p=>({...p,botPath:null,botBlacklist:{}})),
+    balloons:G.balloons.map(b=>({...b})),
+    blasts:G.blasts.map(b=>({gx:b.gx,gy:b.gy,cells:b.cells,arms:b.arms,until:b.until})),
+    winner:G.winner,total:G.total,nextBalloonId:G.nextBalloonId,savedAt:Date.now()};
+}
+function restoreFullG(s){
+  const delta=Math.max(0,Date.now()-(s.savedAt||Date.now()));
+  const g={phase:s.phase,themeIdx:s.themeIdx,grid:s.grid,items:s.items||{},
+    players:s.players,balloons:s.balloons||[],blasts:(s.blasts||[]).filter(b=>b.until+delta>Date.now()),
+    winner:s.winner,total:s.total,nextBalloonId:s.nextBalloonId||100,hitDone:new Set()};
+  for(const b of g.balloons)b.explodeAt+=delta;
+  for(const b of g.blasts){b.until+=delta;b.hitSlots=new Set();}
+  for(const p of g.players){
+    if(p.bubbleUntil)p.bubbleUntil+=delta;
+    if(p.graceUntil)p.graceUntil+=delta;
+    p.lastPosAt=Date.now();
+    if(p.slot!==0)p.offline=true;
+  }
+  return g;
+}
+let bannerTimer=null;
+function setConnStatus(text,sticky){
+  setNetStatus(text);
+  const b=$('netBanner');
+  clearTimeout(bannerTimer);
+  if(!text){b.style.display='none';return;}
+  const inGame=$('game').classList.contains('on');
+  if(inGame||sticky){
+    b.textContent=text;b.style.display='block';
+    if(!sticky)bannerTimer=setTimeout(()=>{b.style.display='none';},2600);
+  }else b.style.display='none';
+}
 
 /* ================= 로비 UI ================= */
 function charFaceSVG(k,color){
@@ -661,6 +878,7 @@ function renderLobby(){
     if(p){
       const pc=playerColor(p);d.style.borderColor=pc;
       d.innerHTML='<div class="face">'+charFaceSVG(p.char,playerColor(p))+'</div><div><div class="nm" style="color:'+shade(pc,0.38)+'">'+esc(p.name)+'</div><div class="sub">'+CHARS[p.char].name+' · '+CHARS[p.char].trait+'</div></div>'
+        +(p.offline?'<span class="badge off">재연결 중</span>':'')
         +(i===0?'<span class="badge">방장</span>':'')+(i===mySlot?'<span class="badge me">나</span>':'');
     }else{
       d.innerHTML='<div class="face">💤</div><div><div class="nm">빈 자리</div><div class="sub">참가를 기다리는 중</div></div>';
@@ -704,18 +922,57 @@ function chooseChar(k){
 }
 $('botToggle').onclick=()=>{if(!isHost)return;lobby.botFill=!lobby.botFill;broadcastLobby();renderLobby();};
 $('roomCode').onclick=()=>{
+  ensureAudio();
   if(navigator.clipboard)navigator.clipboard.writeText(roomCode).then(()=>toast('방 코드 복사됨: '+roomCode)).catch(()=>toast('방 코드: '+roomCode));
   else toast('방 코드: '+roomCode);
 };
 $('leaveBtn').onclick=()=>leaveAll();
-function leaveAll(){
+$('exitBtn').onclick=()=>{
+  ensureAudio();
+  $('confirmSub').textContent=isHost
+    ?'방장이 나가면 방이 끝나고 친구들도 홈으로 돌아가요.'
+    :'나가면 이 방으로 다시 들어올 수 없어요.';
+  $('confirmExit').classList.add('on');
+};
+$('confirmCancel').onclick=()=>$('confirmExit').classList.remove('on');
+$('confirmLeave').onclick=()=>{$('confirmExit').classList.remove('on');leaveAll();};
+function leaveAll(opts){
+  opts=opts||{};
+  intentionalLeave=true;
+  $('confirmExit').classList.remove('on');
+  $('result').classList.remove('on');
   stopTimers();
+  // 상대에게 명시적으로 알린다 (창 전환으로 인한 끊김과 구분)
+  if(!opts.remote){
+    if(isHost&&roomCode){
+      for(const c of conns.keys())try{c.send({t:'hostleave'});}catch(e){}
+      clearPresence();
+    }else if(!isHost&&hostConn){
+      try{hostConn.send({t:'bye'});}catch(e){}
+    }
+  }
+  const oldClients=relayClients.slice(),oldPeer=peer,oldHostConn=hostConn;
+  relayGen++; // 나가기 전 소켓이 재참가 메시지를 가로채지 않게
+  relayMode=null;guestJoin=null;
+  // 나가기 메시지를 보낸 직후 소켓을 닫으면 메시지가 묻힐 수 있어 잠깐 기다렸다 닫는다.
+  // 그 사이 새 방을 만들어도 옛 소켓만 닫도록 캡처해 둔다.
+  setTimeout(()=>{
+    for(const c of oldClients)try{c.disconnect();}catch(e){}
+    try{if(oldPeer)oldPeer.destroy();}catch(e){}
+  },450);
   try{for(const c of conns.keys())c.close();}catch(e){}
-  try{if(hostConn)hostConn.close();}catch(e){}
-  try{if(peer)peer.destroy();}catch(e){}
-  closeRelay();
-  peer=null;conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';netBusy=false;clearTimeout(reconnectTimer);setNetStatus('');
+  relayClients=[];
+  clearInterval(guestTimer);guestTimer=null;
+  clearInterval(presenceTimer);clearInterval(hostAliveTimer);clearInterval(hostPingTimer);
+  presenceTimer=hostAliveTimer=hostPingTimer=null;
+  peer=null;conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';
+  isHost=false;sessionRole=null;netBusy=false;inputDir=null;
+  optimistic=[];renderPos={};localMe=null;guestOutbox=[];
+  lobby={players:[null,null,null],mapSel:'random',botFill:true};
+  clearTimeout(reconnectTimer);setConnStatus('');$('homeErr').textContent='';
+  clearSessions();releaseWakeLock();setNetBusy(false);
   show('home');
+  setTimeout(()=>{intentionalLeave=false;},300);
 }
 function stopTimers(){clearInterval(hostTickTimer);clearInterval(guestSendTimer);clearTimeout(joinTimer);hostTickTimer=guestSendTimer=null;}
 
@@ -730,7 +987,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261228c';
+const APP_V='20261228d';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -739,6 +996,10 @@ const PEER_OPTS={debug:0,config:{iceServers:[
 ]}};
 let netBusy=false,reconnectTimer=null;
 function setNetStatus(t){const el=$('netStatus');if(el)el.textContent=t||'';}
+function setNetBusy(b){
+  netBusy=b;
+  $('createBtn').disabled=b;$('joinBtn').disabled=b;
+}
 function peerReady(){
   if(typeof Peer!=='undefined')return true;
   $('homeErr').textContent='연결 모듈을 불러오는 중이에요. 잠시 뒤 다시 눌러주세요.';
@@ -747,9 +1008,11 @@ function peerReady(){
 }
 
 /* ================= 릴레이 전송 (MQTT over WebSocket) =================
-   WebRTC 데이터채널이 네트워크에서 막히는 경우가 있어, 공개 MQTT 브로커를
-   중계로 쓰는 전송을 기본으로 추가했다. 호스트는 브로커 여러 곳에 동시에
-   접속해 구독하고, 게스트는 닿는 브로커로 붙는다. 둘 다 실패하면 WebRTC로 폴백. */
+   WebRTC 직접 연결이 막히는 네트워크가 있어 공개 MQTT 브로커 중계를 기본으로 쓴다.
+   창 전환/화면 꺼짐으로 소켓이 끊겨도 자동 재연결하고, 같은 게스트 ID로
+   같은 슬롯을 되찾아 대기실/게임을 이어서 할 수 있게 한다.
+   방 존재는 retained 메시지로 일정 시간 유지해 방장이 잠깐 자리를 비워도
+   친구가 방을 찾을 수 있다. */
 const RELAY_BROKERS=(()=>{
   try{
     const q=new URLSearchParams(location.search).get('broker');
@@ -757,8 +1020,25 @@ const RELAY_BROKERS=(()=>{
   }catch(e){}
   return ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
 })();
-const myGuestId='g'+Math.random().toString(36).slice(2,10);
-let relayClients=[],relaySeq=0,relaySeen=new Set(),relayPingTimer=null,hostAliveTimer=null,guestPingTimer=null;
+const myGuestId=(()=>{
+  try{
+    let id=sessionStorage.getItem('ppongGuestId');
+    if(!id){id='g'+Math.random().toString(36).slice(2,10);sessionStorage.setItem('ppongGuestId',id);}
+    return id;
+  }catch(e){return 'g'+Math.random().toString(36).slice(2,10);}
+})();
+const hostSessionId='h'+Math.random().toString(36).slice(2,10);
+const PRESENCE_TTL=90000;      // 방 존재 retained 유지 시간
+const GUEST_GRACE_MS=60000;    // 게임 중 재연결 복구 유예 (지나면 탈락)
+const LOBBY_OFFLINE_MS=8000;   // 대기실 하트비트 타임아웃 (지나면 슬롯 제거)
+const JOIN_WAIT_MS=60000;      // 코드 참가 기본 대기
+const REJOIN_WAIT_MS=120000;   // 재연결 대기
+let relayClients=[],relaySeq=0,relaySeen=new Set();
+let relayMode=null;            // 'host' | 'guest-join' | 'guest-joined' | 'guest-reconnect'
+let hostRelayCode='',hostRelaySid='',presenceTimer=null,hostAliveTimer=null,hostPingTimer=null;
+let guestJoin=null;            // 게스트 접속/재연결 상태
+let guestTimer=null;
+let relayGen=0; // 낡은 소켓(나가기 전 연결 등)의 메시지를 무시하기 위한 세대 번호
 function relayTopic(code,dir){return 'ppong-arcade-v1/'+code+'/'+dir;}
 function relayDedupe(env){
   if(!env||env.seq==null)return false;
@@ -768,26 +1048,31 @@ function relayDedupe(env){
   if(relaySeen.size>6000)relaySeen=new Set([...relaySeen].slice(-2000));
   return false;
 }
-/* 최소 MQTT 3.1.1 클라이언트 (CONNECT/SUBSCRIBE/PUBLISH QoS0·1/PING) */
-function mqttClient(url,clientId,willTopic,willPayload){
-  const c={url,ws:null,connected:false,dead:false,pid:1,buf:new Uint8Array(0),onConnect:null,onMessage:null,onClose:null,pingTimer:null};
+/* 최소 MQTT 3.1.1 클라이언트 (CONNECT/SUBSCRIBE/PUBLISH QoS0·1/retained/PING) */
+function mqttClient(url,clientId,willTopic,willPayload,willRetain){
+  const c={url,ws:null,connected:false,dead:false,_dbg:Math.random().toString(36).slice(2,6),pid:1,buf:new Uint8Array(0),onConnect:null,onMessage:null,onClose:null,pingTimer:null,_reconnectTimer:null};
   const encLen=n=>{const o=[];do{let b=n%128;n=(n/128)|0;if(n>0)b|=0x80;o.push(b);}while(n>0);return o;};
   const encStr=str=>{const b=new TextEncoder().encode(str);return [(b.length>>8)&255,b.length&255,...b];};
   const packet=(type,flags,body)=>new Uint8Array([((type<<4)|flags),...encLen(body.length),...body]);
   function send(bytes){try{if(c.ws&&c.ws.readyState===1)c.ws.send(bytes);}catch(e){}}
-  c.publish=(topic,payload,qos)=>{
+  c.publish=(topic,payload,qos,retain)=>{
     if(!c.connected)return false;
     const body=[...encStr(topic)];
     if(qos>0){const id=c.pid=(c.pid%65535)+1;body.push((id>>8)&255,id&255);}
     body.push(...new TextEncoder().encode(payload));
-    send(packet(3,qos<<1,body));
+    send(packet(3,(qos<<1)|(retain?1:0),body));
     return true;
   };
   c.subscribe=topic=>{
     const id=c.pid=(c.pid%65535)+1;
     send(packet(8,2,[...[(id>>8)&255,id&255],...encStr(topic),1]));
   };
-  c.close=()=>{c.dead=true;clearInterval(c.pingTimer);try{if(c.ws)c.ws.close();}catch(e){}};
+  c.close=()=>{c.dead=true;clearInterval(c.pingTimer);clearTimeout(c._reconnectTimer);try{if(c.ws)c.ws.close();}catch(e){}};
+  c.disconnect=()=>{ // 의도적 종료: DISCONNECT를 보내 유언이 발동하지 않게 한다
+    c.dead=true;clearInterval(c.pingTimer);clearTimeout(c._reconnectTimer);
+    send(packet(14,0,[]));
+    try{if(c.ws)c.ws.close();}catch(e){}
+  };
   function handlePacket(type,flags,body){
     if(type===2){ // CONNACK
       if(body[1]!==0){c.close();if(c.onClose)c.onClose();return;}
@@ -821,7 +1106,11 @@ function mqttClient(url,clientId,willTopic,willPayload){
   c.ws.onopen=()=>{
     let flags=0x02; // clean session
     const body=[...encStr('MQTT'),4,0,0,30,...encStr(clientId)];
-    if(willTopic){flags|=0x04;body.push(...encStr(willTopic),...encStr(willPayload));}
+    if(willTopic){
+      flags|=0x04|(1<<3); // will QoS1
+      if(willRetain)flags|=0x20;
+      body.push(...encStr(willTopic),...encStr(willPayload));
+    }
     body[7]=flags;
     send(packet(1,0,body));
   };
@@ -832,173 +1121,508 @@ function mqttClient(url,clientId,willTopic,willPayload){
 }
 function relayEnvelope(from,to,msg){return JSON.stringify({from,to:to||null,seq:++relaySeq,msg});}
 function closeRelay(){
-  for(const c of relayClients)try{c.close();}catch(e){}
-  relayClients=[];clearInterval(relayPingTimer);clearInterval(hostAliveTimer);clearInterval(guestPingTimer);
-  relayPingTimer=hostAliveTimer=guestPingTimer=null;
+  relayGen++;
+  relayMode=null;guestJoin=null;
+  clearInterval(guestTimer);guestTimer=null;
+  for(const c of relayClients)try{c.disconnect();}catch(e){}
+  relayClients=[];
+  clearInterval(presenceTimer);clearInterval(hostAliveTimer);clearInterval(hostPingTimer);
+  presenceTimer=hostAliveTimer=hostPingTimer=null;
 }
-/* 호스트: 모든 브로커에 접속해 게스트 토픽 구독 */
-function startHostRelay(code){
-  closeRelay();
-  let readyCount=0;
-  for(const url of RELAY_BROKERS){
-    const will=relayEnvelope('host',null,{t:'hostbye'});
-    const client=mqttClient(url,'ppong-h-'+code+'-'+Math.random().toString(36).slice(2,8),relayTopic(code,'h'),will);
-    client.onConnect=()=>{
-      client.subscribe(relayTopic(code,'g'));
-      readyCount++;
-      if(isHost&&mySlot===0)setNetStatus('친구가 코드로 참가할 수 있어요');
-    };
-    client.onMessage=(topic,payload)=>{
-      let env;try{env=JSON.parse(payload);}catch(e){return;}
-      if(!env||!env.msg||env.from==='host')return;
-      if(relayDedupe(env))return;
-      const gid=env.from;
-      let conn=[...conns.keys()].find(k=>k._guestId===gid);
-      if(!conn){
-        conn={_guestId:gid,_lastSeen:Date.now(),
-          send:(msg,qos)=>{client.publish(relayTopic(code,'h'),relayEnvelope('host',gid,msg),qos==null?1:qos);},
-          close:()=>{}};
-        conn._client=client;
-      }else{
-        conn._lastSeen=Date.now();
-        // 같은 게스트가 다른 브로커로 다시 오면 그쪽으로 응답 경로 갱신
-        if(conn._client!==client){conn._client=client;conn.send=(msg,qos)=>{client.publish(relayTopic(code,'h'),relayEnvelope('host',gid,msg),qos==null?1:qos);};}
-      }
-      if(env.msg.t==='bye'){hostOnLeave(conn);return;}
-      if(env.msg.t==='ping'){return;}
-      if(env.msg.t==='hello')setNetStatus('친구가 접속하는 중…');
-      hostOnData(conn,env.msg);
-    };
-    client.onClose=()=>{
-      // 전부 끊겼을 때만 전체 재접속 (방이 살아 있는 동안)
-      if(isHost&&roomCode===code&&!client.dead&&relayClients.every(c=>!c.connected)){
-        setNetStatus('연결이 끊겼어요. 다시 연결 중…');
-        setTimeout(()=>{if(isHost&&roomCode===code&&relayClients.every(c=>!c.connected))startHostRelay(code);},3000);
-      }
-    };
-    relayClients.push(client);
+function relayConnectedCount(){return relayClients.filter(c=>c.connected).length;}
+
+/* ---------- 방 존재(retained presence) ---------- */
+function publishPresence(onlyClient){
+  if(!isHost||!roomCode)return;
+  const payload=JSON.stringify({code:roomCode,hid:hostSessionId,hsid:hostRelaySid,v:APP_V,
+    phase:(G&&G.phase==='game')?'game':'lobby',
+    players:lobby.players.filter(Boolean).length,
+    expiresAt:Date.now()+PRESENCE_TTL,ts:Date.now()});
+  const targets=onlyClient?[onlyClient]:relayClients;
+  for(const c of targets)if(c.connected)c.publish(relayTopic(roomCode,'p'),payload,1,true);
+}
+function clearPresence(){
+  if(!roomCode)return;
+  for(const c of relayClients)if(c.connected)c.publish(relayTopic(roomCode,'p'),'',1,true);
+}
+
+/* ---------- 호스트 릴레이 ---------- */
+function updateHostNetStatus(){
+  if(!isHost)return;
+  const off=[...conns.entries()].filter(([c])=>c._offline)
+    .map(([,slot])=>lobby.players[slot]?lobby.players[slot].name:'친구');
+  if(relayConnectedCount()===0){
+    setConnStatus('연결이 끊겼어요. 다시 연결 중…',true);
+  }else if(off.length){
+    setConnStatus(off.join(', ')+' 재연결 중…',true);
+  }else if(G&&G.phase==='game'){
+    setConnStatus('연결됨');
+  }else{
+    setConnStatus('친구가 코드로 참가할 수 있어요');
   }
-  // 게스트 하트비트 감시
+}
+const lobbyTombstones=new Map(); // 끊긴 게스트의 캐릭터/색상 (복귀 시 복원용, 슬롯은 비워둠)
+function markGuestOffline(conn){
+  if(!G||G.phase!=='game'){
+    // 대기실에서는 끊김이 감지되는 즉시 슬롯을 비운다.
+    // 돌아오면 같은 게스트 ID로 캐릭터/색상을 복원해 다시 참가한다.
+    hostOnLeave(conn,true,'disconnect');
+    return;
+  }
+  if(conn._offline)return;
+  conn._offline=true;
+  const slot=conns.get(conn);
+  if(slot!=null){
+    if(lobby.players[slot])lobby.players[slot].offline=true;
+    const p=G&&G.players.find(p=>p.slot===slot);
+    if(p){p.offline=true;p.graceUntil=Math.max(p.graceUntil||0,Date.now()+GUEST_GRACE_MS);}
+    broadcastLobby();renderLobby();
+  }
+  updateHostNetStatus();
+}
+function markGuestOnline(conn){
+  const was=conn._offline;
+  conn._offline=false;conn._lastSeen=Date.now();
+  const slot=conns.get(conn);
+  if(slot!=null){
+    if(lobby.players[slot])lobby.players[slot].offline=false;
+    const p=G&&G.players.find(p=>p.slot===slot);
+    if(p){p.offline=false;p.graceUntil=Math.max(p.graceUntil||0,Date.now()+1500);p.lastPosAt=Date.now();}
+    if(was){broadcastLobby();renderLobby();toast('친구가 다시 연결됐어요');}
+  }
+  updateHostNetStatus();
+}
+function connectHostBroker(url,code){
+  const gen=relayGen;
+  const will=relayEnvelope('host',null,{t:'hostbye',sid:hostRelaySid});
+  const client=mqttClient(url,'ppong-h-'+code+'-'+Math.random().toString(36).slice(2,8),relayTopic(code,'h'),will,false);
+  client.onConnect=()=>{
+    if(gen!==relayGen)return;
+    client.subscribe(relayTopic(code,'g'));
+    publishPresence(client);
+    updateHostNetStatus();
+  };
+  client.onMessage=(topic,payload)=>{
+    if(gen!==relayGen)return;
+    let env;try{env=JSON.parse(payload);}catch(e){return;}
+    if(!env||!env.msg||env.from==='host')return;
+    if(relayDedupe(env))return;
+    const gid=env.from;
+    let conn=[...conns.keys()].find(k=>k._guestId===gid);
+    if(!conn){
+      conn={_guestId:gid,_lastSeen:Date.now(),_offline:false,_client:client,
+        send:(msg,qos)=>{const cl=(conn._client&&conn._client.connected)?conn._client:relayClients.find(c=>c.connected);if(cl)cl.publish(relayTopic(code,'h'),relayEnvelope('host',gid,msg),qos==null?1:qos);},
+        close:()=>{}};
+    }else{
+      conn._client=client; // 응답 경로를 최신 브로커로 갱신
+    }
+    conn._lastSeen=Date.now();
+    if(env.msg.t==='bye'){hostOnLeave(conn,true);return;}
+    if(env.msg.t==='byewill'){
+      if(env.msg.sid&&conn._sid&&env.msg.sid!==conn._sid)return; // 재연결 전 소켓의 낡은 유언
+      markGuestOffline(conn);return;
+    }
+    if(conn._offline&&env.msg.t!=='ping')markGuestOnline(conn);
+    if(env.msg.t==='ping'){if(conn._offline)markGuestOnline(conn);return;}
+    if(env.msg.t==='hello'&&!conns.has(conn))setConnStatus('친구가 접속하는 중…',true);
+    hostOnData(conn,env.msg);
+  };
+  client.onClose=()=>{
+    if(gen!==relayGen||relayMode!=='host'||hostRelayCode!==code||client.dead||intentionalLeave)return;
+    updateHostNetStatus();
+    client._reconnectTimer=setTimeout(()=>{
+      if(relayMode!=='host'||hostRelayCode!==code||intentionalLeave)return;
+      const idx=relayClients.indexOf(client);
+      const nc=connectHostBroker(url,code);
+      if(idx>=0)relayClients[idx]=nc;else relayClients.push(nc);
+    },2500);
+  };
+  return client;
+}
+function startHostRelay(code){
+  closeRelay();relayGen++;
+  relayMode='host';hostRelayCode=code;
+  hostRelaySid='hs'+Math.random().toString(36).slice(2,10);
+  for(const url of RELAY_BROKERS)relayClients.push(connectHostBroker(url,code));
+  clearInterval(presenceTimer);
+  presenceTimer=setInterval(()=>publishPresence(),15000);
+  clearInterval(hostPingTimer);
+  hostPingTimer=setInterval(()=>{
+    if(!isHost)return;
+    for(const c of conns.keys())try{c.send({t:'hostping'},0);}catch(e){}
+  },3000);
   clearInterval(hostAliveTimer);
   hostAliveTimer=setInterval(()=>{
     if(!isHost)return;
+    const now=Date.now();
     for(const conn of [...conns.keys()]){
-      if(conn._guestId&&Date.now()-(conn._lastSeen||0)>14000)hostOnLeave(conn);
+      if(!conn._guestId&&!conns.has(conn))continue;
+      const idle=now-(conn._lastSeen||0);
+      if(G&&G.phase==='game'){
+        if(idle>GUEST_GRACE_MS)hostOnLeave(conn,true,'grace'); // 복구 유예 초과: 탈락
+        else if(idle>8000)markGuestOffline(conn);               // 재연결 중 표시
+      }else if(idle>LOBBY_OFFLINE_MS){
+        hostOnLeave(conn,true,'timeout');                       // 대기실: 슬롯 즉시 제거
+      }
     }
-  },4000);
-}
-/* 게스트: 모든 브로커로 hello를 보내고 먼저 응답한 쪽으로 붙는다 */
-function tryRelayJoin(code,onFail){
-  closeRelay();
-  $('homeErr').textContent='방 찾는 중… (릴레이 연결 중)';
-  let settled=false,helloTimer=null;
-  const finishFail=()=>{if(settled)return;settled=true;clearInterval(helloTimer);closeRelay();onFail();};
-  const deadline=setTimeout(finishFail,9000);
-  for(const url of RELAY_BROKERS){
-    const will=relayEnvelope(myGuestId,null,{t:'bye'});
-    const client=mqttClient(url,'ppong-'+myGuestId+'-'+Math.random().toString(36).slice(2,6),relayTopic(code,'g'),will);
-    const sendHello=()=>{
-      if(settled)return;
-      client.publish(relayTopic(code,'g'),relayEnvelope(myGuestId,'host',{t:'hello',name:myName,color:localStorage.getItem('ppongColor'),v:APP_V}),1);
-    };
-    client.onConnect=()=>{client.subscribe(relayTopic(code,'h'));sendHello();};
-    client.onMessage=(topic,payload)=>{
-      let env;try{env=JSON.parse(payload);}catch(e){return;}
-      if(!env||!env.msg)return;
-      if(env.to&&env.to!==myGuestId)return;
-      if(relayDedupe(env))return;
-      const d=env.msg;
-      if(d.t==='hostbye'){if(mySlot>=0){toast('방장과의 연결이 끊겼어요.');leaveAll();}return;}
-      if(d.t==='welcome'&&!settled){
-        settled=true;clearTimeout(deadline);clearInterval(helloTimer);
-        // 이 브로커만 남기고 나머지는 닫는다
-        for(const c of relayClients)if(c!==client)try{c.close();}catch(e){}
-        relayClients=[client];
-        hostConn={_guestId:myGuestId,
-          send:(msg,qos)=>{client.publish(relayTopic(code,'g'),relayEnvelope(myGuestId,'host',msg),qos==null?1:qos);},
-          close:()=>{try{client.publish(relayTopic(code,'g'),relayEnvelope(myGuestId,'host',{t:'bye'}),1);}catch(e){}client.close();}};
-        netBusy=false;
-        // 하트비트
-        clearInterval(guestPingTimer);
-        guestPingTimer=setInterval(()=>{try{hostConn.send({t:'ping'},0);}catch(e){}},3000);
-        guestOnData(d);
-        return;
-      }
-      if(settled)guestOnData(d);
-    };
-    client.onClose=()=>{
-      if(settled&&relayClients.includes(client)&&mySlot>=0){
-        toast('방장과의 연결이 끊겼어요.');leaveAll();
-      }
-    };
-    relayClients.push(client);
-    client._sendHello=sendHello;
-  }
-  helloTimer=setInterval(()=>{for(const c of relayClients)if(c.connected&&c._sendHello)c._sendHello();},2500);
+    for(const [gid,t] of [...lobbyTombstones.entries()])if(now>t.until)lobbyTombstones.delete(gid);
+  },1000);
+  updateHostNetStatus();
 }
 
+/* ---------- 게스트 릴레이 ---------- */
+function guestStatusText(){
+  if(!guestJoin)return '';
+  const left=Math.max(0,Math.round((guestJoin.deadline-Date.now())/1000));
+  if(guestJoin.reconnect)return '연결이 끊겼어요. 다시 연결 중… ('+left+'초까지 기다려요)';
+  if(guestJoin.hostAway)return '방장이 잠시 자리를 비웠어요. 돌아오면 자동으로 연결돼요 ('+left+'초)';
+  if(guestJoin.presenceSeen)return '방을 찾았어요. 방장 연결을 기다리는 중… ('+left+'초)';
+  return '방 찾는 중… 코드가 맞으면 자동으로 연결돼요 ('+left+'초)';
+}
+function guestRelaySend(msg,qos){
+  const active=guestJoin&&guestJoin.activeClient;
+  const client=(active&&active.connected)?active:relayClients.find(c=>c.connected);
+  if(!client){
+    if(msg.t!=='pos'&&msg.t!=='ping'&&guestOutbox.length<20)guestOutbox.push(msg);
+    return false;
+  }
+  client.publish(relayTopic(guestJoin?guestJoin.code:roomCode,'g'),
+    relayEnvelope(myGuestId,'host',msg),qos==null?1:qos);
+  return true;
+}
+function sendGuestHello(){
+  if(!guestJoin)return;
+  for(const c of relayClients)if(c.connected){
+    c.publish(relayTopic(guestJoin.code,'g'),
+      relayEnvelope(myGuestId,'host',{t:'hello',name:myName,gid:myGuestId,sid:guestJoin.sid,
+        color:localStorage.getItem('ppongColor'),v:APP_V}),1);
+  }
+  guestJoin.lastHelloAt=Date.now();
+}
+function guestSettled(client){
+  if(!guestJoin)return;
+  const wasReconnect=guestJoin.reconnect;
+  guestJoin.settled=true;guestJoin.reconnect=false;guestJoin.hostAway=false;
+  guestJoin.activeClient=client;
+  relayMode='guest-joined';
+  for(const c of relayClients)if(c!==client)try{c.disconnect();}catch(e){}
+  relayClients=[client];
+  lastHostMsgAt=Date.now();
+  setNetBusy(false);
+  setConnStatus(wasReconnect?'다시 연결됐어요':'연결됨');
+  const queued=guestOutbox;guestOutbox=[];
+  for(const m of queued)guestRelaySend(m);
+}
+function enterGuestReconnect(reason){
+  if(intentionalLeave||isHost)return;
+  const code=roomCode||(guestJoin&&guestJoin.code);
+  if(!code||mySlot<0)return;
+  if(relayMode==='guest-reconnect'&&guestJoin){
+    if(reason)setConnStatus(reason,true);
+    return;
+  }
+  const prevClients=relayClients;
+  relayMode='guest-reconnect';
+  guestJoin={code,startedAt:Date.now(),deadline:Date.now()+REJOIN_WAIT_MS,
+    presenceSeen:true,presenceExpiresAt:0,hostAway:false,settled:false,
+    reconnect:true,onFail:null,activeClient:null,lastHelloAt:0,everConnected:prevClients.some(c=>c.connected),
+    sid:'gs'+Math.random().toString(36).slice(2,10),hsid:guestJoin?guestJoin.hsid:null};
+  hostConn={_guestId:myGuestId,
+    send:(msg,qos)=>guestRelaySend(msg,qos),
+    close:()=>{try{guestRelaySend({t:'bye'});}catch(e){}}};
+  if(prevClients.length===0){
+    for(const url of RELAY_BROKERS)relayClients.push(connectGuestBroker(url,code));
+  }
+  startGuestTimers();
+  sendGuestHello();
+  setConnStatus(reason||'연결이 끊겼어요. 다시 연결 중…',true);
+}
+function startGuestTimers(){
+  clearInterval(guestTimer);guestTimer=null;
+  const tick=()=>{
+    if(!guestJoin)return;
+    const now=Date.now();
+    if(guestJoin.settled){
+      // 하트비트 + 방장 무응답 감지
+      if(now-(guestJoin.lastPingAt||0)>=3000){
+        guestJoin.lastPingAt=now;
+        guestRelaySend({t:'ping'},0);
+      }
+      if(guestJoin.hostbyeAt&&now-guestJoin.hostbyeAt>4000&&lastHostMsgAt<=guestJoin.hostbyeAt){
+        guestJoin.hostbyeAt=0;
+        enterGuestReconnect('방장이 잠시 자리를 비웠어요. 다시 연결을 기다리는 중…');
+        return;
+      }
+      if(lastHostMsgAt&&now-lastHostMsgAt>12000){
+        guestJoin.settled=false;guestJoin.reconnect=true;
+        guestJoin.sid='gs'+Math.random().toString(36).slice(2,10);
+        guestJoin.startedAt=now;guestJoin.deadline=now+REJOIN_WAIT_MS;
+        relayMode='guest-reconnect';
+        setConnStatus('방장 응답이 없어요. 다시 연결 중…',true);
+        sendGuestHello();
+      }
+      return;
+    }
+    // 참가/재연결 중
+    if(now-(guestJoin.lastHelloAt||0)>=2000)sendGuestHello();
+    const status=guestStatusText();
+    if($('home').classList.contains('on'))$('homeErr').textContent=status;
+    else setConnStatus(status,true);
+    // 브로커 자체에 하나도 못 붙으면 WebRTC 폴백으로 빨리 넘긴다
+    if(!guestJoin.reconnect&&!guestJoin.everConnected&&now-guestJoin.startedAt>9000){
+      guestJoinFail('broker');
+      return;
+    }
+    if(now>guestJoin.deadline){
+      if(guestJoin.reconnect){
+        const code=guestJoin.code;
+        toast('다시 연결하지 못해 방에서 나왔어요.');
+        leaveAll({remote:true});
+        $('homeErr').textContent='연결이 끊겨 방에서 나왔어요. 코드 '+code+'로 다시 참가할 수 있어요.';
+        $('codeInput').value=code;
+      }else guestJoinFail('timeout');
+    }
+  };
+  guestTimer=setInterval(tick,1000);
+  if(guestJoin)guestJoin.timer=guestTimer;
+}
+function guestJoinFail(kind){
+  if(!guestJoin||guestJoin.settled)return;
+  const onFail=guestJoin.onFail,code=guestJoin.code;
+  clearInterval(guestTimer);guestTimer=null;
+  closeRelay();
+  if(onFail)onFail(kind,code);
+}
+function connectGuestBroker(url,code){
+  const gen=relayGen;
+  const will=relayEnvelope(myGuestId,null,{t:'byewill',sid:guestJoin?guestJoin.sid:null});
+  const client=mqttClient(url,'ppong-'+myGuestId+'-'+Math.random().toString(36).slice(2,6),relayTopic(code,'g'),will,false);
+  client.onConnect=()=>{
+    if(gen!==relayGen)return;
+    if(guestJoin)guestJoin.everConnected=true;
+    client.subscribe(relayTopic(code,'h'));
+    client.subscribe(relayTopic(code,'p'));
+    if(guestJoin&&!guestJoin.settled)sendGuestHello();
+    else if(guestJoin&&guestJoin.settled&&(!guestJoin.activeClient||!guestJoin.activeClient.connected)){
+      guestJoin.activeClient=client;
+      sendGuestHello(); // 슬롯 재확인
+    }
+  };
+  client.onMessage=(topic,payload)=>{
+    if(gen!==relayGen||!guestJoin)return;
+    if(topic===relayTopic(code,'p')){
+      if(!payload)return; // retained 삭제됨
+      let pr;try{pr=JSON.parse(payload);}catch(e){return;}
+      if(pr&&pr.expiresAt>Date.now()){
+        guestJoin.presenceSeen=true;
+        if(pr.hsid)guestJoin.hsid=pr.hsid;
+        guestJoin.presenceExpiresAt=pr.expiresAt;
+        if(!guestJoin.settled){
+          // 방장이 잠깐 비워도 retained 만료+여유까지 기다린다 (최대 2분)
+          guestJoin.deadline=Math.min(
+            Math.max(guestJoin.deadline,pr.expiresAt+15000),
+            guestJoin.startedAt+REJOIN_WAIT_MS);
+        }
+      }
+      return;
+    }
+    let env;try{env=JSON.parse(payload);}catch(e){return;}
+    if(!env||!env.msg)return;
+    if(env.to&&env.to!==myGuestId)return;
+    if(relayDedupe(env))return;
+    const d=env.msg;
+    lastHostMsgAt=Date.now();
+    if(d.t==='hostbye'){
+      if(d.sid&&guestJoin.hsid&&d.sid!==guestJoin.hsid)return; // 재연결 전 소켓의 낡은 유언
+      // 방장 소켓이 끊긴 것: 방이 끝난 게 아니라 재연결을 기다린다
+      if(mySlot>=0&&guestJoin.settled){
+        guestJoin.hostbyeAt=Date.now();
+        setConnStatus('방장 연결이 끊겼어요. 다시 연결을 기다리는 중…',true);
+      }
+      else if(mySlot>=0)enterGuestReconnect('방장이 잠시 자리를 비웠어요. 다시 연결을 기다리는 중…');
+      else if(guestJoin){guestJoin.hostAway=true;guestJoin.presenceSeen=true;}
+      return;
+    }
+    if(guestJoin)guestJoin.hostbyeAt=0;
+    if(d.t==='hostleave'){
+      toast('방장이 나가서 방이 끝났어요.');
+      leaveAll({remote:true});
+      return;
+    }
+    if(d.t==='welcome'||d.t==='resume'){
+      if(d.hsid)guestJoin.hsid=d.hsid;
+      guestSettled(client);
+      guestOnData(d);
+      return;
+    }
+    if(guestJoin.settled)guestOnData(d);
+  };
+  client.onClose=()=>{
+    if(gen!==relayGen||intentionalLeave||client.dead)return;
+    if(!guestJoin||guestJoin.code!==code)return;
+    if(guestJoin.activeClient===client)guestJoin.activeClient=null;
+    if(guestJoin.settled&&relayConnectedCount()===0){
+      guestJoin.settled=false;guestJoin.reconnect=true;
+      guestJoin.sid='gs'+Math.random().toString(36).slice(2,10);
+      guestJoin.startedAt=Date.now();guestJoin.deadline=Date.now()+REJOIN_WAIT_MS;
+      relayMode='guest-reconnect';
+      setConnStatus('연결이 끊겼어요. 다시 연결 중…',true);
+    }
+    client._reconnectTimer=setTimeout(()=>{
+      if(intentionalLeave||!guestJoin||guestJoin.code!==code)return;
+      const idx=relayClients.indexOf(client);
+      const nc=connectGuestBroker(url,code);
+      if(idx>=0)relayClients[idx]=nc;else relayClients.push(nc);
+      if(!guestJoin.settled){
+        for(const u of RELAY_BROKERS){
+          if(u!==url&&!relayClients.some(c=>c.url===u))relayClients.push(connectGuestBroker(u,code));
+        }
+      }
+    },2500);
+  };
+  return client;
+}
+function startGuestRelay(code,opts){
+  opts=opts||{};
+  closeRelay();relayGen++;
+  relayMode=opts.reconnect?'guest-reconnect':'guest-join';
+  guestJoin={code,startedAt:Date.now(),
+    deadline:Date.now()+(opts.reconnect?REJOIN_WAIT_MS:JOIN_WAIT_MS),
+    presenceSeen:false,presenceExpiresAt:0,hostAway:false,settled:false,
+    reconnect:!!opts.reconnect,onFail:opts.onFail||null,activeClient:null,
+    lastHelloAt:0,lastPingAt:0,everConnected:false,timer:null,
+    sid:'gs'+Math.random().toString(36).slice(2,10),hsid:null,hostbyeAt:0};
+  hostConn={_guestId:myGuestId,
+    send:(msg,qos)=>guestRelaySend(msg,qos),
+    close:()=>{try{guestRelaySend({t:'bye'});}catch(e){}}};
+  for(const url of RELAY_BROKERS)relayClients.push(connectGuestBroker(url,code));
+  startGuestTimers();
+  const status=guestStatusText();
+  if($('home').classList.contains('on'))$('homeErr').textContent=status;
+  else setConnStatus(status,true);
+}
+
+/* ---------- 방 만들기 ---------- */
 $('createBtn').onclick=()=>{
   if(netBusy)return;
+  ensureAudio();
   myName=getName();$('homeErr').textContent='방 만드는 중…';
-  netBusy=true;tryCreate(0);
+  setNetBusy(true);
+  startHost(makeCode(),null,null,false);
+  setNetBusy(false);
 };
-function tryCreate(tries){
-  roomCode=makeCode();
-  isHost=true;mySlot=0;netBusy=false;
-  lobby={players:[{name:myName,char:'random',color:validColor(localStorage.getItem('ppongColor'))?localStorage.getItem('ppongColor'):COLORS[0]},null,null],mapSel:'random',botFill:true};
-  $('homeErr').textContent='';show('lobby');renderLobby();
-  setNetStatus('연결 준비 중…');
+function startHost(code,restoredLobby,restoredG,keepCode){
+  roomCode=code;isHost=true;mySlot=0;sessionRole='host';intentionalLeave=false;
+  lobby=restoredLobby||{players:[{name:myName,char:'random',
+    color:validColor(localStorage.getItem('ppongColor'))?localStorage.getItem('ppongColor'):COLORS[0]},null,null],
+    mapSel:'random',botFill:true};
+  if(!lobby.players[0])lobby.players[0]={name:myName,char:'random',color:COLORS[0]};
+  G=restoredG||null;
+  localStorage.setItem('ppongLastCode',code);
+  $('homeErr').textContent='';
+  if(G&&G.phase==='game'){
+    optimistic=[];renderPos={};
+    for(const p of G.players)renderPos[p.slot]={x:p.x,y:p.y};
+    $('result').classList.remove('on');
+    show('game');resizeBoard();updateHud();
+    stopTimers();
+    hostTickTimer=setInterval(()=>{if(G&&G.phase==='game')broadcastState();},50);
+    if(G.winner!=null)showResult();
+  }else{
+    show('lobby');renderLobby();
+  }
+  setConnStatus('연결 준비 중…',true);
   startHostRelay(roomCode);
+  startPeerHost(roomCode,keepCode,0);
+  saveHostSession();
+  requestWakeLock();
+}
+function startPeerHost(code,keepCode,tries){
   if(typeof Peer==='undefined'){if(window.__peerFallback)window.__peerFallback();return;}
-  peer=new Peer(peerId(roomCode),PEER_OPTS);
+  try{if(peer)peer.destroy();}catch(e){}
+  peer=new Peer(peerId(code),PEER_OPTS);
   let opened=false;
-  peer.on('open',()=>{
-    opened=true;
-    setNetStatus('친구가 코드로 참가할 수 있어요');
-  });
+  peer.on('open',()=>{opened=true;updateHostNetStatus();});
   peer.on('connection',conn=>{
-    setNetStatus('친구가 접속하는 중…');
-    conn.on('data',d=>hostOnData(conn,d));
-    conn.on('close',()=>hostOnLeave(conn));
-    conn.on('error',()=>hostOnLeave(conn));
+    setConnStatus('친구가 접속하는 중…',true);
+    conn.on('data',d=>{conn._lastSeen=Date.now();hostOnData(conn,d);});
+    conn.on('close',()=>{if(conns.has(conn))markGuestOffline(conn);});
+    conn.on('error',()=>{if(conns.has(conn))markGuestOffline(conn);});
   });
   peer.on('disconnected',()=>{
-    // 화면 꺼짐/앱 전환 등으로 시그널링이 끊기면 방 코드가 사라지므로 자동 재등록
     if(peer&&!peer.destroyed){
-      setNetStatus('연결이 끊겼어요. 다시 연결 중… (친구는 잠시 뒤 다시 시도)');
+      if(relayConnectedCount()===0)setConnStatus('연결이 끊겼어요. 다시 연결 중…',true);
       clearTimeout(reconnectTimer);
       reconnectTimer=setTimeout(()=>{try{if(peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();}catch(e){}},800);
     }
   });
   peer.on('error',e=>{
-    if(e.type==='unavailable-id'&&tries<8&&conns.size===0){try{peer.destroy();}catch(_){}tryCreate(tries+1);}
-    else if(!opened){/* 릴레이만으로도 방은 동작한다 */}
-    else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed'){
-      setNetStatus('연결이 불안정해요. 다시 연결 중…');
+    if(e.type==='unavailable-id'){
+      // 복구한 방은 코드를 바꾸지 않는다 (릴레이로 계속 동작)
+      if(!keepCode&&tries<8&&conns.size===0&&!G){
+        try{peer.destroy();}catch(_){}
+        startHost(makeCode(),null,null,false);
+      }
+    }else if(opened&&(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed')){
+      if(relayConnectedCount()===0)setConnStatus('연결이 불안정해요. 다시 연결 중…',true);
       clearTimeout(reconnectTimer);
       reconnectTimer=setTimeout(()=>{try{if(peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();}catch(_){}},1500);
     }
   });
 }
-document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'&&peer&&!peer.destroyed&&peer.disconnected){
-    try{peer.reconnect();}catch(e){}
+
+/* ---------- 코드로 참가 ---------- */
+function cleanCode(v){return String(v||'').replace(/[^a-zA-Z0-9]/g,'').toUpperCase().slice(0,4);}
+function startJoin(code,opts){
+  opts=opts||{};
+  if(netBusy&&!opts.restore)return;
+  ensureAudio();
+  myName=getName();
+  code=cleanCode(code);
+  if(code.length!==4){$('homeErr').textContent='방 코드 4자리를 입력해주세요.';return;}
+  localStorage.setItem('ppongLastCode',code);
+  intentionalLeave=false;sessionRole='guest';
+  setNetBusy(true);
+  startGuestRelay(code,{reconnect:!!opts.restore,onFail:(kind)=>{
+    if(typeof Peer!=='undefined')tryJoinPeer(code,1);
+    else{
+      setNetBusy(false);
+      $('homeErr').textContent='방을 찾을 수 없어요. 코드가 맞는지 확인하고 다시 시도해주세요.';
+      $('codeInput').focus();$('codeInput').select();
+    }
+  }});
+}
+$('joinBtn').onclick=()=>startJoin($('codeInput').value);
+let autoJoinTimer=null;
+$('codeInput').addEventListener('input',e=>{
+  const cleaned=cleanCode(e.target.value);
+  if(e.target.value!==cleaned)e.target.value=cleaned;
+  clearTimeout(autoJoinTimer);
+  if(cleaned.length===4&&!netBusy){
+    // 4자리가 채워지면 버튼을 누르지 않아도 바로 참가 시도
+    autoJoinTimer=setTimeout(()=>{if(cleanCode($('codeInput').value).length===4)startJoin(cleaned);},350);
   }
 });
-$('joinBtn').onclick=()=>{
-  if(netBusy)return;
-  myName=getName();
-  const code=$('codeInput').value.replace(/[^a-zA-Z0-9]/g,'').toUpperCase();
-  if(code.length!==4){$('homeErr').textContent='방 코드 4자리를 입력해주세요.';return;}
-  netBusy=true;
-  tryRelayJoin(code,()=>{
-    if(typeof Peer!=='undefined')tryJoin(code,1);
-    else{netBusy=false;$('homeErr').textContent='방을 찾을 수 없어요. 코드가 맞는지, 방장이 대기실을 켜둔 상태인지 확인해주세요.';}
-  });
-};
-function tryJoin(code,attempt){
+$('codeInput').addEventListener('paste',()=>{
+  setTimeout(()=>{
+    $('codeInput').value=cleanCode($('codeInput').value);
+    $('codeInput').dispatchEvent(new Event('input'));
+  },0);
+});
+$('codeInput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();startJoin($('codeInput').value);}
+});
+$('nickInput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){
+    e.preventDefault();
+    if(cleanCode($('codeInput').value).length===4)startJoin($('codeInput').value);
+    else $('createBtn').click();
+  }
+});
+/* WebRTC 폴백 (릴레이 브로커에 아예 못 붙을 때) */
+function tryJoinPeer(code,attempt){
   const MAX=6;
-  $('homeErr').textContent=attempt===1?'방 찾는 중…':'방 찾는 중… 다시 시도 '+attempt+'/'+MAX;
+  $('homeErr').textContent=attempt===1?'방 찾는 중… (직접 연결 시도)':'방 찾는 중… 다시 시도 '+attempt+'/'+MAX;
   try{if(peer)peer.destroy();}catch(e){}
   peer=new Peer(PEER_OPTS);
   let done=false;
@@ -1006,51 +1630,140 @@ function tryJoin(code,attempt){
     if(done)return;done=true;clearTimeout(joinTimer);
     try{if(peer)peer.destroy();}catch(e){}
     if(attempt<MAX&&(kind==='unavailable'||kind==='timeout'||kind==='network')){
-      setTimeout(()=>tryJoin(code,attempt+1),Math.min(1500*attempt,6000));
+      setTimeout(()=>tryJoinPeer(code,attempt+1),Math.min(1500*attempt,6000));
     }else{
-      netBusy=false;
+      setNetBusy(false);
       $('homeErr').textContent=
         kind==='unavailable'?'방을 찾을 수 없어요. 코드가 맞는지, 방장이 대기실을 켜둔 상태인지 확인해주세요.':
         kind==='timeout'?'연결이 안 돼요. 방장이 대기실을 켜둔 채로, 둘 다 새로고침한 뒤 다시 시도해주세요.':
         '연결에 실패했어요. 인터넷을 확인하고 다시 시도해주세요.';
+      $('codeInput').focus();$('codeInput').select();
     }
   };
   joinTimer=setTimeout(()=>fail('timeout'),7000);
   peer.on('open',()=>{
-    hostConn=peer.connect(peerId(code),{reliable:true});
-    hostConn.on('open',()=>{done=true;clearTimeout(joinTimer);joinTimer=setTimeout(()=>{done=false;fail('timeout');},7000);hostConn.send({t:'hello',name:myName,color:localStorage.getItem('ppongColor'),v:APP_V});});
-    hostConn.on('data',d=>{if(d&&d.t==='welcome'){done=true;clearTimeout(joinTimer);netBusy=false;}guestOnData(d);});
-    hostConn.on('close',()=>{if(mySlot>=0){toast('방장과의 연결이 끊겼어요.');leaveAll();}else fail('timeout');});
-    hostConn.on('error',()=>fail('timeout'));
+    const conn=peer.connect(peerId(code),{reliable:true});
+    hostConn=conn;
+    conn.on('open',()=>{
+      clearTimeout(joinTimer);
+      joinTimer=setTimeout(()=>fail('timeout'),7000);
+      conn.send({t:'hello',name:myName,gid:myGuestId,color:localStorage.getItem('ppongColor'),v:APP_V});
+    });
+    conn.on('data',d=>{
+      lastHostMsgAt=Date.now();
+      if(d&&(d.t==='welcome'||d.t==='resume')){
+        done=true;clearTimeout(joinTimer);setNetBusy(false);
+        relayMode='guest-joined';
+        guestJoin={code,settled:true,reconnect:false,activeClient:null,timer:null,lastPingAt:0};
+        startGuestTimers();
+      }
+      if(d&&d.t==='hostleave'){toast('방장이 나가서 방이 끝났어요.');leaveAll({remote:true});return;}
+      guestOnData(d);
+    });
+    conn.on('close',()=>{
+      if(mySlot>=0&&!intentionalLeave)enterGuestReconnect('연결이 끊겼어요. 다시 연결 중…');
+      else fail('timeout');
+    });
+    conn.on('error',()=>{if(mySlot<0)fail('timeout');});
   });
   peer.on('error',e=>{
     if(e.type==='peer-unavailable')fail('unavailable');
     else fail('network');
   });
 }
+
+/* ---------- 창 전환/복귀 처리 ---------- */
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'){
+    if($('lobby').classList.contains('on')||$('game').classList.contains('on'))requestWakeLock();
+    if(soundOn&&audioCtx&&audioCtx.state==='suspended')audioCtx.resume();
+    if(isHost&&roomCode){
+      // 돌아오면 같은 코드로 재등록 + 방 존재 갱신
+      if(relayConnectedCount()===0){
+        setConnStatus('다시 연결 중…',true);
+        startHostRelay(roomCode);
+      }else publishPresence();
+      if(peer&&!peer.destroyed&&peer.disconnected){try{peer.reconnect();}catch(e){}}
+      updateHostNetStatus();
+    }else if(!isHost&&roomCode&&mySlot>=0){
+      if(relayMode==='guest-joined'){
+        guestRelaySend({t:'ping'},0);
+        if(lastHostMsgAt&&Date.now()-lastHostMsgAt>12000)enterGuestReconnect();
+      }else if(relayMode==='guest-reconnect'){
+        sendGuestHello();
+      }
+    }
+  }else{
+    // 다른 창으로 넘어가기 직전: 방 존재 만료를 최대한 뒤로 미뤄둔다
+    if(isHost)publishPresence();
+    else if(mySlot>=0)guestRelaySend({t:'ping'},0);
+  }
+});
+addEventListener('pagehide',()=>{
+  if(isHost)publishPresence();
+  saveHostSession();saveGuestSession();
+});
+addEventListener('online',()=>{
+  if(isHost&&roomCode&&relayConnectedCount()===0)startHostRelay(roomCode);
+  else if(!isHost&&mySlot>=0&&relayMode==='guest-reconnect')sendGuestHello();
+});
+
+/* ---------- 호스트 데이터 처리 ---------- */
 function broadcastLobby(){
   const msg={t:'lobby',lobby,code:roomCode};
   for(const c of conns.keys())try{c.send(msg);}catch(e){}
+  publishPresence();
+  saveHostSession();
+}
+function hostSendResume(conn,slot){
+  const inGame=G&&G.phase==='game';
+  try{conn.send({t:inGame?'resume':'welcome',slot,code:roomCode,lobby,hsid:hostRelaySid,
+    state:inGame?serialize():null,v:APP_V});}catch(e){}
 }
 function hostOnData(conn,d){
   if(!d||!d.t)return;
+  conn._lastSeen=Date.now();
   if(d.t==='hello'){
-    if(conns.has(conn)){ // 릴레이 재전송/재접속: 기존 슬롯으로 welcome 재전송
-      try{conn.send({t:'welcome',slot:conns.get(conn),code:roomCode,lobby,v:APP_V});}catch(e){}
+    if(d.gid)conn._guestId=d.gid;
+    if(d.sid)conn._sid=d.sid;
+    // 1) 이미 연결된 슬롯 (재전송/재연결)
+    if(conns.has(conn)){
+      markGuestOnline(conn);
+      hostSendResume(conn,conns.get(conn));
       return;
     }
+    // 2) 같은 게스트 ID의 기존 슬롯 되찾기 (게임 중이어도 복구)
+    const reclaim=lobby.players.findIndex(p=>p&&d.gid&&p.gid===d.gid);
+    if(reclaim>=0){
+      for(const [old,slot] of [...conns.entries()])if(slot===reclaim&&old!==conn)conns.delete(old);
+      conns.set(conn,reclaim);
+      markGuestOnline(conn);
+      setConnStatus('친구가 다시 연결됐어요');
+      hostSendResume(conn,reclaim);
+      broadcastLobby();renderLobby();
+      return;
+    }
+    // 3) 새 참가
     if(G&&G.phase==='game'){try{conn.send({t:'error',msg:'게임이 이미 시작됐어요.'});}catch(e){}return;}
     const slot=lobby.players.findIndex(p=>!p);
     if(slot<0){try{conn.send({t:'error',msg:'방이 꽉 찼어요. (최대 3명)'});}catch(e){}return;}
-    lobby.players[slot]={name:String(d.name||'플레이어').slice(0,8),char:'random',color:assignLobbyColor(slot,d.color)};
+    const tomb=d.gid?lobbyTombstones.get(d.gid):null;
+    if(tomb)lobbyTombstones.delete(d.gid);
+    lobby.players[slot]={name:String(d.name||(tomb&&tomb.name)||'플레이어').slice(0,8),
+      char:tomb?tomb.char:'random',
+      color:assignLobbyColor(slot,tomb?tomb.color:d.color),gid:d.gid||conn._guestId||null,offline:false};
     conns.set(conn,slot);
-    setNetStatus('친구가 참가했어요');
-    conn.send({t:'welcome',slot,code:roomCode,lobby,v:APP_V});
+    conn._offline=false;
+    setConnStatus('친구가 참가했어요');
+    hostSendResume(conn,slot);
     broadcastLobby();renderLobby();
     return;
   }
+  if(d.t==='bye'){hostOnLeave(conn,true);return;}
+  if(d.t==='ping'){if(conn._offline)markGuestOnline(conn);return;}
   const slot=conns.get(conn);
   if(slot==null)return;
+  if(conn._offline)markGuestOnline(conn);
   if(d.t==='char'&&CHARS[d.char]&&(!G||G.phase!=='game')){
     lobby.players[slot].char=d.char;broadcastLobby();renderLobby();
   }else if(d.t==='color'&&validColor(d.color)&&(!G||G.phase!=='game')){
@@ -1063,35 +1776,61 @@ function hostOnData(conn,d){
     hostPlace(slot,d.gx,d.gy);
   }
 }
-function hostOnLeave(conn){
+function hostOnLeave(conn,explicit,reason){
   const slot=conns.get(conn);
   if(slot==null)return;
+  if(!explicit){markGuestOffline(conn);return;}
   conns.delete(conn);
+  // 명시적 나가기가 아닌 끊김은 캐릭터/색상을 잠시 보관해 복귀 시 복원한다 (슬롯은 비움)
+  if(reason&&reason!=='explicit'&&conn._guestId&&lobby.players[slot]&&(!G||G.phase!=='game')){
+    lobbyTombstones.set(conn._guestId,{
+      name:lobby.players[slot].name,char:lobby.players[slot].char,
+      color:lobby.players[slot].color,until:Date.now()+60000});
+  }
   if(G&&G.phase==='game'&&G.players[slot]){
-    G.players[slot].state='dead';G.players[slot].left=true;
-    checkWinner();
+    const p=G.players[slot];
+    if(p.state!=='dead'){p.state='dead';p.left=true;sfxDead(slot);}
+    if(lobby.players[slot])lobby.players[slot].offline=false;
+    checkWinner();broadcastState();
   }else{
     lobby.players[slot]=null;broadcastLobby();renderLobby();
   }
+  updateHostNetStatus();
 }
 function guestOnData(d){
   if(!d||!d.t)return;
-  if(d.t==='welcome'){
+  lastHostMsgAt=Date.now();
+  if(d.t==='hostping')return;
+  if(d.t==='welcome'||d.t==='resume'){
     clearTimeout(joinTimer);
-    isHost=false;mySlot=d.slot;roomCode=d.code;lobby=d.lobby;
+    isHost=false;mySlot=d.slot;roomCode=d.code;lobby=d.lobby;sessionRole='guest';
     if(d.v&&d.v!==APP_V)toast('버전이 달라요. 둘 다 새로고침해주세요.');
-    $('homeErr').textContent='';show('lobby');renderLobby();
+    $('homeErr').textContent='';
+    saveGuestSession();
+    requestWakeLock();
+    if(d.state&&(d.t==='resume'||(G&&G.phase==='game'))){
+      guestStart({state:d.state});
+      setConnStatus('다시 연결됐어요');
+    }else{
+      show('lobby');renderLobby();
+      setConnStatus('연결됨');
+    }
   }else if(d.t==='error'){
-    clearTimeout(joinTimer);$('homeErr').textContent=d.msg;leaveAll();
+    clearTimeout(joinTimer);
+    toast(d.msg);
+    leaveAll({remote:true});
+    $('homeErr').textContent=d.msg;
   }else if(d.t==='lobby'){
     lobby=d.lobby;roomCode=d.code;
+    saveGuestSession();
     if(!G||G.phase!=='game'){show('lobby');renderLobby();}
   }else if(d.t==='start'){
     guestStart(d);
+    saveGuestSession();
   }else if(d.t==='state'){
     guestState(d);
   }else if(d.t==='tolobby'){
-    G=null;stopTimers();show('lobby');renderLobby();
+    G=null;stopTimers();show('lobby');renderLobby();saveGuestSession();
   }
 }
 
@@ -1108,8 +1847,20 @@ function makePlayer(slot,name,charSel,isBot,color){
 }
 $('startBtn').onclick=()=>{if(isHost)startGame();};
 function startGame(){
+  // 시작 시점에 연결이 끊긴 참가자는 제외한다 (캐릭터로 남아 서 있지 않게).
+  // 하트비트가 오래된 슬롯도 끊긴 것으로 보고 비운 뒤 봇 채우기 규칙을 적용한다.
+  const nowMs=Date.now();
+  for(const [conn,slot] of [...conns.entries()]){
+    if(conn._offline||nowMs-(conn._lastSeen||0)>LOBBY_OFFLINE_MS){
+      hostOnLeave(conn,true,'timeout');
+      lobby.players[slot]=null; // 결과 화면에서 다시 시작할 때도 제외
+    }
+  }
+  lobby.players.forEach((p,i)=>{
+    if(i!==0&&p&&p.offline)lobby.players[i]=null;
+  });
   const players=[];
-  lobby.players.forEach((p,i)=>{if(p)players.push(makePlayer(i,p.name,p.char,false,playerColor(p)));});
+  lobby.players.forEach((p,i)=>{if(p){const pl=makePlayer(i,p.name,p.char,false,playerColor(p));pl.offline=!!p.offline;players.push(pl);}});
   if(lobby.botFill){
     let bn=1;
     const usedColors=new Set(players.map(p=>p.color));
@@ -1132,25 +1883,28 @@ function startGame(){
   show('game');resizeBoard();updateHud();
   stopTimers();
   hostTickTimer=setInterval(()=>{if(G&&G.phase==='game')broadcastState();},50);
+  publishPresence();saveHostSession();updateHostNetStatus();
 }
 function serialize(){
   return{phase:G.phase,themeIdx:G.themeIdx,grid:G.grid.join(''),
     items:G.items,winner:G.winner,
     players:G.players.map(p=>({slot:p.slot,name:p.name,char:p.char,isBot:p.isBot,color:playerColor(p),
       x:+p.x.toFixed(3),y:+p.y.toFixed(3),dir:p.dir,state:p.state,
-      balloons:p.balloons,range:p.range,speedLv:p.speedLv,
+      balloons:p.balloons,range:p.range,speedLv:p.speedLv,offline:!!p.offline,
       bubbleLeft:p.state==='bubble'?Math.max(0,p.bubbleUntil-Date.now()):0})),
     balloons:G.balloons.map(b=>({id:b.id,gx:b.gx,gy:b.gy,owner:b.owner,explodeAt:b.explodeAt})),
     blasts:G.blasts.map(b=>({gx:b.gx,gy:b.gy,arms:b.arms,until:b.until}))};
 }
+let lastSessionSaveAt=0;
 function broadcastState(){
   const msg={t:'state',state:serialize()};
   for(const c of conns.keys())try{c.send(msg,0);}catch(e){}
+  if(Date.now()-lastSessionSaveAt>2000){lastSessionSaveAt=Date.now();saveHostSession();}
 }
 function hostAcceptPos(slot,d){
   const p=G.players.find(p=>p.slot===slot);
   if(!p||p.state!=='alive')return;
-  const now=Date.now(),dt=Math.max(0.016,(now-p.lastPosAt)/1000);p.lastPosAt=now;
+  const now=Date.now(),dt=Math.min(0.5,Math.max(0.016,(now-p.lastPosAt)/1000));p.lastPosAt=now;
   let nx=clamp(Number(d.x)||p.x,HIT_R,W-HIT_R),ny=clamp(Number(d.y)||p.y,HIT_R,H-HIT_R);
   const maxDist=speedOf(p)*dt*1.9+0.35;
   const dist=Math.hypot(nx-p.x,ny-p.y);
@@ -1173,6 +1927,7 @@ function hostPlace(slot,gx,gy){
   const b={id:G.nextBalloonId++,gx,gy,owner:slot,range:p.range,explodeAt:Date.now()+FUSE};
   G.balloons.push(b);
   p.passId=b.id;
+  sfxPlace(slot);
   return true;
 }
 function hostTick(dt,nowMs){
@@ -1200,7 +1955,7 @@ function hostTick(dt,nowMs){
       for(const o of G.players){
         if(o.slot!==p.slot&&o.state==='alive'&&Math.hypot(o.x-p.x,o.y-p.y)<0.62){touched=true;break;}
       }
-      if(touched){p.state='dead';checkWinner();}
+      if(touched&&!p.offline){p.state='dead';sfxDead(p.slot);checkWinner();}
       else if(now>=p.bubbleUntil){p.state='alive';p.graceUntil=now+1500;}
     }
   }
@@ -1211,11 +1966,12 @@ function explodeChain(due,now){
   // 연쇄가 이어져도(그 물줄기가 또 다른 풍선에 닿아도) 같은 틱 안에서 전부 터진다.
   // 물줄기 범위는 blastCalc 규칙 그대로라 장애물/상자 뒤 풍선은 연쇄되지 않는다.
   const queue=[...due],done=new Set();
+  let explodedAny=false,bubbledSlots=[];
   while(queue.length){
     const b=queue.shift();
     if(done.has(b.id))continue;
     if(!G.balloons.some(x=>x.id===b.id))continue;
-    done.add(b.id);
+    done.add(b.id);explodedAny=true;
     G.balloons=G.balloons.filter(x=>x.id!==b.id);
     const{ cells,boxes,arms}=blastCalc(G.grid,b.gx,b.gy,b.range);
     for(const bx of boxes){
@@ -1226,10 +1982,10 @@ function explodeChain(due,now){
     // 피격은 폭발 순간의 위치로만 판정: 그때 물줄기 범위에 있던 캐릭터만 갇힌다.
     // 상자가 부서진 칸으로 폭발 뒤에 진입하는 경우는 안전하다.
     for(const p of G.players){
-      if(p.state!=='alive'||now<p.graceUntil)continue;
+      if(p.state!=='alive'||now<p.graceUntil||p.offline)continue; // 재연결 대기 중에는 보호
       for(const c of cells){
         if(Math.abs(p.x-(c.x+0.5))<0.42&&Math.abs(p.y-(c.y+0.5))<0.42){
-          p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;
+          p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;bubbledSlots.push(p.slot);
           break;
         }
       }
@@ -1238,6 +1994,8 @@ function explodeChain(due,now){
       if(!done.has(ob.id)&&cells.some(c=>c.x===ob.gx&&c.y===ob.gy))queue.push(ob);
     }
   }
+  if(explodedAny)sfxExplode(due[0]?due[0].owner:null);
+  for(const slot of bubbledSlots)sfxBubble(slot);
 }
 function explode(b,now){explodeChain([b],now);}
 /* 풍선들이 시간순으로 터지는 전체 그림을 시뮬레이션해 위험 칸 합집합을 구한다.
@@ -1265,9 +2023,11 @@ function chainBlastCells(grid,balloons){
   return all;
 }
 function applyItem(p,type){
+  const before=p.balloons+p.range+p.speedLv;
   if(type==='balloon')p.balloons=Math.min(6,p.balloons+1);
   else if(type==='range')p.range=Math.min(7,p.range+1);
   else if(type==='speed')p.speedLv=Math.min(5,p.speedLv+1);
+  if(p.balloons+p.range+p.speedLv>before)sfxItem(p.slot);
 }
 function checkWinner(){
   if(!G||G.total<2||G.winner!=null)return;
@@ -1474,14 +2234,25 @@ function botTick(p,dt,now){
 }
 
 /* ================= 게스트 ================= */
+let guestPrev=null;
+function guestSnapshotPrev(){
+  if(!G){guestPrev=null;return;}
+  guestPrev={
+    balloons:new Set(G.balloons.map(b=>b.id)),
+    blasts:new Set(G.blasts.map(b=>b.gx+','+b.gy+','+b.until)),
+    players:new Map(G.players.map(p=>[p.slot,{state:p.state,balloons:p.balloons,range:p.range,speedLv:p.speedLv}]))
+  };
+}
 function guestStart(d){
   G=deserialize(d.state);
   optimistic=[];renderPos={};
+  guestSnapshotPrev();
   for(const p of G.players)renderPos[p.slot]={x:p.x,y:p.y};
   const me=G.players.find(p=>p.slot===mySlot);
   localMe=me?{x:me.x,y:me.y,passId:null}:null;
   $('result').classList.remove('on');
   show('game');resizeBoard();updateHud();
+  requestWakeLock();
   stopTimers();
   guestSendTimer=setInterval(()=>{
     const me=G&&G.players.find(p=>p.slot===mySlot);
@@ -1506,7 +2277,31 @@ function guestState(d){
   const s=d.state;
   if(!G){guestStart(d);return;}
   const prevBlasts=G.blasts||[];
+  const prev=guestPrev;
+  const prevOptimistic=optimistic.slice();
   G=deserialize(s);
+  if(prev){
+    for(const b of G.balloons){
+      if(!prev.balloons.has(b.id)){
+        // 내 낙관적 풍선이 서버에 반영된 경우는 설치 소리를 이미 냈으니 생략
+        const mine=b.owner===mySlot&&prevOptimistic.some(o=>o.gx===b.gx&&o.gy===b.gy);
+        if(!mine)sfxPlace(b.owner);
+      }
+    }
+    let newBlast=null;
+    for(const bl of G.blasts){
+      if(!prev.blasts.has(bl.gx+','+bl.gy+','+bl.until))newBlast=bl;
+    }
+    if(newBlast)sfxExplode(null);
+    for(const p of G.players){
+      const pp=prev.players.get(p.slot);
+      if(!pp)continue;
+      if(pp.state==='alive'&&p.state==='bubble')sfxBubble(p.slot);
+      else if(pp.state!=='dead'&&p.state==='dead')sfxDead(p.slot);
+      else if(p.balloons+p.range+p.speedLv>pp.balloons+pp.range+pp.speedLv)sfxItem(p.slot);
+    }
+  }
+  guestSnapshotPrev();
   for(const p of G.players)if(p.state==='bubble')p._bubbleDeadline=performance.now()+(p.bubbleLeft||0);
   for(const bl of G.blasts){
     const prev=prevBlasts.find(o=>o.gx===bl.gx&&o.gy===bl.gy&&o.until===bl.until);
@@ -1535,8 +2330,13 @@ function viewBalloons(){
 }
 
 /* ================= 결과 ================= */
+let resultSoundFor=null;
 function showResult(){
   if(!G||G.winner==null)return;
+  if(resultSoundFor!==G.winner+':'+(G.players.length)){
+    resultSoundFor=G.winner+':'+(G.players.length);
+    if(G.winner===mySlot)sfxWin();
+  }
   const w=G.players.find(p=>p.slot===G.winner);
   $('resultText').textContent=G.winner===-1?'무승부!':(w?('🏆 '+w.name+' 승리!'):'게임 종료');
   $('againBtn').disabled=!isHost;
@@ -1552,9 +2352,9 @@ $('againBtn').onclick=()=>{
 $('toLobbyBtn').onclick=()=>{
   $('result').classList.remove('on');
   if(isHost){
-    stopTimers();G=null;
+    stopTimers();G=null;resultSoundFor=null;
     for(const c of conns.keys())try{c.send({t:'tolobby'});}catch(e){}
-    show('lobby');renderLobby();
+    show('lobby');renderLobby();publishPresence();saveHostSession();updateHostNetStatus();
   }else leaveAll();
 };
 
@@ -1581,7 +2381,7 @@ if(window.ResizeObserver)new ResizeObserver(()=>{if($('game').classList.contains
 let hudSig='';
 function updateHud(){
   if(!G)return;
-  const sig=G.players.map(p=>[p.slot,p.name,p.char,playerColor(p),p.state,p.balloons,p.range,p.speedLv].join(':')).join('|')+'#'+mySlot;
+  const sig=G.players.map(p=>[p.slot,p.name,p.char,playerColor(p),p.state,p.balloons,p.range,p.speedLv,p.offline?1:0].join(':')).join('|')+'#'+mySlot;
   if(sig===hudSig)return;
   hudSig=sig;
   const hud=$('hud');hud.innerHTML='';
@@ -1592,7 +2392,7 @@ function updateHud(){
     d.innerHTML='<div class="cn" style="color:'+shade(pc,0.38)+'">'+CHARS[p.char].face+' '+esc(p.name)+(p.slot===mySlot?' (나)':'')+'</div>'
       +(p.state==='dead'?'<div>탈락</div>'
         :'<div>💧×'+p.balloons+' 물줄기 '+p.range+' 속도 '+(p.speedLv+1)
-          +(p.state==='bubble'?' 🫧갇힘':'')+'</div>');
+          +(p.offline?' 🔄재연결 중':p.state==='bubble'?' 🫧갇힘':'')+'</div>');
     hud.appendChild(d);
   }
 }
@@ -3031,6 +3831,7 @@ function pressBomb(){
   }else{
     const id='opt'+(++placeSeq);
     optimistic.push({id,gx,gy,owner:mySlot,explodeAt:now+FUSE,until:now+1200});
+    sfxPlace(mySlot);
     if(localMe)localMe.passId=id;
     try{hostConn.send({t:'place',gx,gy,seq:placeSeq});}catch(e){}
   }
@@ -3039,11 +3840,55 @@ $('bombBtn').addEventListener('pointerdown',e=>{e.preventDefault();pressBomb();}
 $('bombBtn').addEventListener('contextmenu',e=>e.preventDefault());
 const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
 addEventListener('keydown',e=>{
+  if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'))return;
   if(keyMap[e.key]){setInput(keyMap[e.key]);e.preventDefault();}
   if(e.code==='Space'){pressBomb();e.preventDefault();}
 });
 addEventListener('keyup',e=>{if(keyMap[e.key]&&inputDir===keyMap[e.key])setInput(null);});
 document.addEventListener('touchmove',e=>{if($('game').classList.contains('on'))e.preventDefault();},{passive:false});
+
+/* ================= 세션 자동 복구 =================
+   창 전환으로 페이지가 재시작/새로고침돼도 최근 세션이면 같은 방으로 돌아간다. */
+(function restoreSession(){
+  let host=null,guest=null;
+  try{host=JSON.parse(sessionStorage.getItem('ppongHostSession')||'null');}catch(e){}
+  try{guest=JSON.parse(sessionStorage.getItem('ppongGuestSession')||'null');}catch(e){}
+  const now=Date.now();
+  if(host&&now-host.ts>SESSION_TTL)host=null;
+  if(guest&&now-guest.ts>SESSION_TTL)guest=null;
+  if(!host&&!guest)return;
+  if(host&&(!guest||host.ts>=guest.ts)){
+    myName=host.name||getName();
+    $('nickInput').value=myName;
+    startHost(host.code,host.lobby,host.G?restoreFullG(host.G):null,true);
+    toast('이전 방('+host.code+')으로 다시 연결했어요');
+  }else if(guest){
+    myName=guest.name||getName();
+    $('nickInput').value=myName;
+    $('codeInput').value=guest.code;
+    mySlot=(typeof guest.slot==='number')?guest.slot:-1;
+    roomCode=guest.code;
+    $('homeErr').textContent='이전 방('+guest.code+')으로 다시 연결 중…';
+    startJoin(guest.code,{restore:true});
+  }
+})();
+
+/* 테스트/디버그용 상태 확인 (게임 동작에는 영향 없음) */
+window.__ppongTest={
+  state:()=>({isHost,mySlot,roomCode,relayMode,
+    screen:[...document.querySelectorAll('.screen.on')].map(e=>e.id)[0]||null,
+    lobbyPlayers:lobby.players.map(p=>p?{name:p.name,char:p.char,color:p.color,offline:!!p.offline}:null),
+    gamePlayers:G?G.players.map(p=>({slot:p.slot,name:p.name,state:p.state,offline:!!p.offline,isBot:p.isBot})):null,
+    winner:G?G.winner:null,
+    netStatus:$('netStatus').textContent,banner:$('netBanner').textContent,
+    bannerShown:$('netBanner').style.display!=='none',
+    homeErr:$('homeErr').textContent,
+    relayConnected:relayConnectedCount(),relayClients:relayClients.length,guestSettled:guestJoin?guestJoin.settled:null,outbox:guestOutbox.length,clients:relayClients.map(c=>({connected:c.connected,dead:c.dead,ws:c.ws?c.ws.readyState:null,dbg:c._dbg})),activeConnected:guestJoin&&guestJoin.activeClient?guestJoin.activeClient.connected:null,
+    soundOn,audioState:audioCtx?audioCtx.state:null,sfxCount,
+    wakeLock:!!wakeLockObj,netBusy,errors:window.__errors||[],relayGen,guestJoin:guestJoin?{settled:guestJoin.settled,presenceSeen:guestJoin.presenceSeen,code:guestJoin.code}:null}),
+  closeRelaySockets:()=>{for(const c of relayClients){try{if(c.ws)c.ws.close();}catch(e){}}},
+  playTestSounds:()=>{ensureAudio();sfxPlace(mySlot);sfxExplode(mySlot);sfxItem(mySlot);sfxBubble(mySlot);sfxDead(mySlot);return sfxCount;}
+};
 </script>
 </body>
 </html>
