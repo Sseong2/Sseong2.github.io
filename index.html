@@ -232,40 +232,115 @@ function circleBlocked(grid,balloons,x,y,ignoreId){
   return false;
 }
 const DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
-function moveEntity(e,dir,dt,grid,balloons,speed){
-  if(!dir)return;
-  const[dx,dy]=DIRS[dir];
-  const step=speed*dt;
-  // 코너 어시스트: 진행 축과 수직인 좌표를 가까운 칸 중심으로 살짝 붙임
-  if(dx!==0){
-    const cy=Math.floor(e.y)+0.5;
-    if(Math.abs(e.y-cy)>0.01&&Math.abs(e.y-cy)<0.42){
-      const ny=e.y+clamp(cy-e.y,-step,step);
-      if(!circleBlocked(grid,balloons,e.x,ny,e.passId))e.y=ny;
+/* 캐릭터 판정은 정확히 1칸(발 기준). 칸 중심선을 따라 움직이고,
+   방향 전환은 교차 칸 중심에 맞춰 이뤄진다. 막다른 칸에서는 중심에 딱 맞게 서고 흔들리지 않는다. */
+const OPP={up:'down',down:'up',left:'right',right:'left'};
+function isCenter(v){return Math.abs(v-(Math.floor(v)+0.5))<1e-6;}
+function cellOpen(grid,balloons,x,y,ignoreId){return !cellBlocked(grid,balloons,x,y,ignoreId);}
+function canEnterFrom(grid,balloons,cx,cy,dir,ignoreId){
+  const d=DIRS[dir];
+  return cellOpen(grid,balloons,cx+d[0],cy+d[1],ignoreId);
+}
+function openingAhead(e,moveDir,wantDir,grid,balloons){
+  const cx=Math.floor(e.x),cy=Math.floor(e.y),d=DIRS[moveDir];
+  for(let i=1;i<=2;i++){
+    const x=cx+d[0]*i,y=cy+d[1]*i;
+    if(!cellOpen(grid,balloons,x,y,e.passId))return false;
+    if(canEnterFrom(grid,balloons,x,y,wantDir,e.passId))return true;
+  }
+  return false;
+}
+function alignDirFor(e,dir,grid,balloons){
+  // dir로 가기 전에 맞춰야 할 칸 중심 방향(없으면 null)
+  if(dir==='left'||dir==='right'){
+    if(isCenter(e.y))return null;
+    let best=null,bestScore=1e9;
+    for(const r of[Math.floor(e.y)-1,Math.floor(e.y),Math.floor(e.y)+1]){
+      if(r<0||r>=H)continue;
+      const dist=Math.abs(e.y-(r+0.5));
+      const open=cellOpen(grid,balloons,Math.floor(e.x),r,e.passId)
+        &&canEnterFrom(grid,balloons,Math.floor(e.x),r,dir,e.passId);
+      const score=dist+(open?0:10);
+      if(score<bestScore){bestScore=score;best=r;}
     }
-    const nx=e.x+dx*step;
-    if(!circleBlocked(grid,balloons,nx,e.y,e.passId))e.x=nx;
-    else{ // 벽에 붙여서 미끄러지게
-      let lo=0,hi=step;
-      for(let i=0;i<8;i++){const m=(lo+hi)/2;if(circleBlocked(grid,balloons,e.x+dx*m,e.y,e.passId))hi=m;else lo=m;}
-      e.x+=dx*lo;
-    }
+    return e.y<best+0.5?'down':'up';
   }else{
-    const cx=Math.floor(e.x)+0.5;
-    if(Math.abs(e.x-cx)>0.01&&Math.abs(e.x-cx)<0.42){
-      const nx=e.x+clamp(cx-e.x,-step,step);
-      if(!circleBlocked(grid,balloons,nx,e.y,e.passId))e.x=nx;
+    if(isCenter(e.x))return null;
+    let best=null,bestScore=1e9;
+    for(const c of[Math.floor(e.x)-1,Math.floor(e.x),Math.floor(e.x)+1]){
+      if(c<0||c>=W)continue;
+      const dist=Math.abs(e.x-(c+0.5));
+      const open=cellOpen(grid,balloons,c,Math.floor(e.y),e.passId)
+        &&canEnterFrom(grid,balloons,c,Math.floor(e.y),dir,e.passId);
+      const score=dist+(open?0:10);
+      if(score<bestScore){bestScore=score;best=c;}
     }
-    const ny=e.y+dy*step;
-    if(!circleBlocked(grid,balloons,e.x,ny,e.passId))e.y=ny;
-    else{
-      let lo=0,hi=step;
-      for(let i=0;i<8;i++){const m=(lo+hi)/2;if(circleBlocked(grid,balloons,e.x,e.y+dy*m,e.passId))hi=m;else lo=m;}
-      e.y+=dy*lo;
+    return e.x<best+0.5?'right':'left';
+  }
+}
+function moveEntity(e,dir,dt,grid,balloons,speed){
+  if(!dir){e._moveDir=null;return;}
+  if(dt<=0)return;
+  let step=speed*dt;
+  for(let iter=0;iter<8&&step>1e-9;iter++){
+    if(isCenter(e.x))e.x=Math.floor(e.x)+0.5;
+    if(isCenter(e.y))e.y=Math.floor(e.y)+0.5;
+    if(isCenter(e.x)&&isCenter(e.y)){
+      const cx=Math.floor(e.x),cy=Math.floor(e.y);
+      if(canEnterFrom(grid,balloons,cx,cy,dir,e.passId))e._moveDir=dir;
+      else if(e._moveDir&&e._moveDir!==dir&&OPP[e._moveDir]!==dir
+        &&canEnterFrom(grid,balloons,cx,cy,e._moveDir,e.passId)
+        &&openingAhead(e,e._moveDir,dir,grid,balloons)){
+        // 꺾을 수 있는 교차로가 앞에 있어 그쪽으로 계속 간다
+      }else{e._moveDir=null;break;}
+      const d=DIRS[e._moveDir],seg=Math.min(step,1);
+      e.x+=d[0]*seg;e.y+=d[1]*seg;step-=seg;
+    }else{
+      if(!e._moveDir||OPP[e._moveDir]===dir){
+        e._moveDir=alignDirFor(e,dir,grid,balloons)||dir;
+      }else if(e._moveDir!==dir){
+        // 방금 지난 교차로에서 꺾을 수 있으면 되돌아가 꺾는다
+        const horiz=e._moveDir==='left'||e._moveDir==='right';
+        const pos=horiz?e.x:e.y;
+        const prevCenter=(e._moveDir==='right'||e._moveDir==='down')
+          ?Math.floor(pos-0.5)+0.5:Math.ceil(pos-0.5)+0.5;
+        const backDist=Math.abs(pos-prevCenter);
+        if(backDist>1e-6&&backDist<0.34){
+          const pcx=horiz?Math.floor(prevCenter):Math.floor(e.x);
+          const pcy=horiz?Math.floor(e.y):Math.floor(prevCenter);
+          if(canEnterFrom(grid,balloons,pcx,pcy,dir,e.passId))e._moveDir=OPP[e._moveDir];
+        }
+      }
+      const d=DIRS[e._moveDir];
+      // 다음 칸 중심이 막혀 있으면(풍선이 새로 놓인 경우 등) 현재 칸 중심으로 되돌아간다
+      {
+        const horiz=d[0]!==0,pos=horiz?e.x:e.y;
+        const nextCenter=(d[0]>0||d[1]>0)?Math.floor(pos-0.5)+1.5:Math.ceil(pos-0.5)-0.5;
+        const ncx=horiz?Math.floor(nextCenter):Math.floor(e.x);
+        const ncy=horiz?Math.floor(e.y):Math.floor(nextCenter);
+        if((ncx!==Math.floor(e.x)||ncy!==Math.floor(e.y))
+          &&cellBlocked(grid,balloons,ncx,ncy,e.passId)){
+          const center=Math.floor(pos)+0.5,back=center-pos;
+          const seg=Math.min(step,Math.abs(back));
+          if(horiz)e.x+=Math.sign(back)*seg;else e.y+=Math.sign(back)*seg;
+          e._moveDir=null;
+          break;
+        }
+      }
+      let dist;
+      if(d[0]>0)dist=(Math.floor(e.x-0.5)+1.5)-e.x;
+      else if(d[0]<0)dist=e.x-(Math.ceil(e.x-0.5)-0.5);
+      else if(d[1]>0)dist=(Math.floor(e.y-0.5)+1.5)-e.y;
+      else dist=e.y-(Math.ceil(e.y-0.5)-0.5);
+      if(dist<1e-9)dist=1;
+      const seg=Math.min(step,dist);
+      e.x+=d[0]*seg;e.y+=d[1]*seg;step-=seg;
+      // 수직 좌표는 칸 중심에 정확히 고정
+      if(d[0]!==0){const c=Math.floor(e.y)+0.5;if(Math.abs(e.y-c)<0.02)e.y=c;}
+      else{const c=Math.floor(e.x)+0.5;if(Math.abs(e.x-c)<0.02)e.x=c;}
     }
   }
-  e.x=clamp(e.x,0.31,W-0.31);e.y=clamp(e.y,0.31,H-0.31);
-  // 놓은 풍선 칸을 완전히 벗어나면 통과 허용 해제
+  e.x=clamp(e.x,0.5,W-0.5);e.y=clamp(e.y,0.5,H-0.5);
   if(e.passId!=null){
     const b=balloons.find(b=>b.id===e.passId);
     if(!b||balloonExited(e.x,e.y,b))e.passId=null;
@@ -273,8 +348,7 @@ function moveEntity(e,dir,dt,grid,balloons,speed){
 }
 function speedOf(p){return 3.1+0.45*p.speedLv;}
 function balloonExited(x,y,b){
-  const nx=clamp(x,b.gx,b.gx+1),ny=clamp(y,b.gy,b.gy+1);
-  return Math.hypot(x-nx,y-ny)>=0.30;
+  return Math.floor(x)!==b.gx||Math.floor(y)!==b.gy;
 }
 </script>
 <script>
@@ -505,7 +579,8 @@ function makePlayer(slot,name,charSel,isBot){
     x:SPAWNS[slot].x+0.5,y:SPAWNS[slot].y+0.5,dir:'down',passId:null,
     balloons:1+(ch==='dog'?1:0),range:1+(ch==='cow'?1:0),speedLv:(ch==='cat'?1:0),
     state:'alive',bubbleUntil:0,graceUntil:0,left:false,
-    botPath:null,botRepath:0,botPlaceCd:0,lastPosAt:Date.now()};
+    botPath:null,botRepath:0,botPlaceCd:0,lastPosAt:Date.now(),
+    botMarkX:0,botMarkY:0,botMarkAt:0,botBlacklist:{},botSideDir:null,botSideUntil:0};
 }
 $('startBtn').onclick=()=>{if(isHost)startGame();};
 function startGame(){
@@ -526,12 +601,7 @@ function startGame(){
   $('result').classList.remove('on');
   show('game');resizeBoard();updateHud();
   stopTimers();
-  let last=performance.now(),bcAt=0;
-  hostTickTimer=setInterval(()=>{
-    const now=performance.now(),dt=Math.min(0.05,(now-last)/1000);last=now;
-    hostTick(dt,now);
-    if(now-bcAt>50){bcAt=now;broadcastState();}
-  },33);
+  hostTickTimer=setInterval(()=>{if(G&&G.phase==='game')broadcastState();},50);
 }
 function serialize(){
   return{phase:G.phase,themeIdx:G.themeIdx,grid:G.grid.join(''),
@@ -653,26 +723,94 @@ function dangerCells(){
   for(const b of G.balloons){
     for(const c of blastCalc(G.grid,b.gx,b.gy,b.range).cells)s.add(key(c.x,c.y));
   }
+  // 터지고 있는 물줄기도 위험(봇이 폭발 직후 그 칸으로 들어가는 것 방지)
+  const now=Date.now();
+  for(const bl of G.blasts){
+    if(bl.cells&&now<bl.until)for(const c of bl.cells)s.add(key(c.x,c.y));
+  }
   return s;
 }
-function bfsPath(sx,sy,goalTest,avoidDanger){
-  const danger=avoidDanger?dangerCells():new Set();
-  const prev=new Map(),q=[{x:sx,y:sy}];prev.set(key(sx,sy),null);
+function bfsReach(sx,sy,opts){
+  // 도달 가능한 칸 전체를 거리/부모와 함께 반환. opts: {avoidDanger,extraBlocked:Set,passId}
+  opts=opts||{};
+  const danger=opts.avoidDanger?dangerCells():null;
+  const seen=new Map(),q=[{x:sx,y:sy,dist:0,prev:null}];
+  seen.set(key(sx,sy),q[0]);
   while(q.length){
     const c=q.shift();
-    if(!(c.x===sx&&c.y===sy)&&goalTest(c.x,c.y)){
-      const path=[];let cur=c;
-      while(cur){path.unshift(cur);cur=prev.get(key(cur.x,cur.y));}
-      return path.slice(1);
-    }
     for(const d of Object.values(DIRS)){
-      const x=c.x+d[0],y=c.y+d[1];
-      if(x<0||x>=W||y<0||y>=H||prev.has(key(x,y)))continue;
-      if(cellBlocked(G.grid,G.balloons,x,y,null))continue;
-      if(danger.has(key(x,y)))continue;
-      prev.set(key(x,y),c);q.push({x,y});
+      const x=c.x+d[0],y=c.y+d[1],k=key(x,y);
+      if(x<0||x>=W||y<0||y>=H||seen.has(k))continue;
+      if(cellBlocked(G.grid,G.balloons,x,y,opts.passId!=null?opts.passId:null))continue;
+      if(opts.extraBlocked&&opts.extraBlocked.has(k))continue;
+      if(danger&&danger.has(k))continue;
+      const node={x,y,dist:c.dist+1,prev:c};
+      seen.set(k,node);q.push(node);
     }
   }
+  return seen;
+}
+function pathTo(node){
+  if(!node||node.dist===0)return null;
+  const path=[];let cur=node;
+  while(cur&&cur.dist>0){path.unshift({x:cur.x,y:cur.y});cur=cur.prev;}
+  return path.length?path:null;
+}
+function nearestGoal(reach,test){
+  let best=null;
+  for(const node of reach.values()){
+    if(node.dist===0)continue;
+    if(test(node.x,node.y)&&(!best||node.dist<best.dist))best=node;
+  }
+  return best;
+}
+function botEscapeAfterPlace(p,cx,cy){
+  // cx,cy에 풍선을 놓았을 때 폭발 전에 닿을 수 있는 안전 칸이 있는지 확인
+  const sim={id:-999,gx:cx,gy:cy,owner:p.slot,range:p.range,explodeAt:Date.now()+FUSE};
+  const danger2=new Set(dangerCells());
+  for(const c of blastCalc(G.grid,cx,cy,p.range).cells)danger2.add(key(c.x,c.y));
+  const saved=G.balloons;
+  G.balloons=[...saved,sim];
+  const reach=bfsReach(cx,cy,{passId:p.passId});
+  G.balloons=saved;
+  const maxDist=Math.floor(speedOf(p)*0.92*(FUSE/1000)*0.7);
+  for(const node of reach.values()){
+    if(node.dist>0&&node.dist<=maxDist&&!danger2.has(key(node.x,node.y)))return true;
+  }
+  return false;
+}
+function botChoosePath(p,cx,cy,danger,now){
+  const blacklist=new Set(Object.keys(p.botBlacklist).filter(k=>p.botBlacklist[k]>now));
+  const inDanger=danger.has(key(cx,cy));
+  if(inDanger){
+    // 위험 칸을 지나서라도 가장 가까운 안전 칸으로. 안전 칸이 없으면
+    // 도달 가능한 칸 중 풍선에서 가장 먼 곳으로 이동해 버티지 않고 움직인다.
+    const reach=bfsReach(cx,cy,{passId:p.passId});
+    let safe=null,safeScore=1e9;
+    for(const node of reach.values()){
+      if(node.dist===0||danger.has(key(node.x,node.y)))continue;
+      const adjDanger=Object.values(DIRS).some(d=>danger.has(key(node.x+d[0],node.y+d[1])));
+      const score=node.dist+(adjDanger?1.6:0);
+      if(score<safeScore){safeScore=score;safe=node;}
+    }
+    if(safe)return pathTo(safe);
+    let far=null;
+    for(const node of reach.values())if(node.dist>0&&(!far||node.dist>far.dist))far=node;
+    return pathTo(far);
+  }
+  const reach=bfsReach(cx,cy,{avoidDanger:true,extraBlocked:blacklist,passId:p.passId});
+  const item=nearestGoal(reach,(x,y)=>!!G.items[key(x,y)]);
+  if(item)return pathTo(item);
+  const nearBox=nearestGoal(reach,(x,y)=>Object.values(DIRS).some(d=>{
+    const nx=x+d[0],ny=y+d[1];
+    return nx>=0&&nx<W&&ny>=0&&ny<H&&G.grid[ny*W+nx]===1;
+  }));
+  if(nearBox)return pathTo(nearBox);
+  // 갈 목표가 없으면 도달 가능한 빈칸 중 하나로 배회(제자리에 서 있지 않기)
+  const cands=[...reach.values()].filter(n=>n.dist>=2);
+  if(cands.length)return pathTo(cands[rnd(cands.length)]);
+  const any=[...reach.values()].filter(n=>n.dist>0);
+  if(any.length)return pathTo(any[rnd(any.length)]);
   return null;
 }
 function botTick(p,dt,now){
@@ -680,38 +818,110 @@ function botTick(p,dt,now){
   const danger=dangerCells();
   p.botRepath-=dt;p.botPlaceCd-=dt;
   const inDanger=danger.has(key(cx,cy));
-  if(inDanger||!p.botPath||!p.botPath.length||p.botRepath<=0){
-    p.botRepath=0.45;
-    if(inDanger){
-      p.botPath=bfsPath(cx,cy,(x,y)=>!danger.has(key(x,y)),false);
-    }else{
-      // 아이템 > 상자 옆 > 아무 빈칸
-      p.botPath=bfsPath(cx,cy,(x,y)=>!!G.items[key(x,y)],true)
-        ||bfsPath(cx,cy,(x,y)=>Object.values(DIRS).some(d=>{
-            const nx=x+d[0],ny=y+d[1];
-            return nx>=0&&nx<W&&ny>=0&&ny<H&&G.grid[ny*W+nx]===1;
-          }),true)
-        ||bfsPath(cx,cy,()=>Math.random()<0.3,true);
+
+  // 끼임 감지: 가려는 길이 있는데 0.7초 동안 거의 못 움직였으면 그 칸을 잠시 피하고 옆으로 비킨다
+  if(!p.botMarkAt){p.botMarkX=p.x;p.botMarkY=p.y;p.botMarkAt=now;}
+  if(now-p.botMarkAt>700){
+    const moved=Math.hypot(p.x-p.botMarkX,p.y-p.botMarkY);
+    if(moved<0.06&&p.botPath&&p.botPath.length&&!inDanger){
+      p.botBlacklist[key(p.botPath[0].x,p.botPath[0].y)]=now+2500;
+      p.botPath=null;p.botRepath=0;
+      const dirs=Object.keys(DIRS).filter(d=>{
+        const nx=cx+DIRS[d][0],ny=cy+DIRS[d][1];
+        return !cellBlocked(G.grid,G.balloons,nx,ny,p.passId)&&!danger.has(key(nx,ny));
+      });
+      if(dirs.length){p.botSideDir=dirs[rnd(dirs.length)];p.botSideUntil=now+280;}
+    }
+    p.botMarkX=p.x;p.botMarkY=p.y;p.botMarkAt=now;
+  }
+  if(p.botSideDir&&now<p.botSideUntil&&!inDanger){
+    p.dir=p.botSideDir;
+    moveEntity(p,p.botSideDir,dt,G.grid,G.balloons,speedOf(p)*0.92);
+    return;
+  }
+  p.botSideDir=null;
+
+  // 다음 칸이 막혔거나 위험해졌으면 즉시 다시 길 찾기
+  if(p.botPath&&p.botPath.length){
+    const t=p.botPath[0];
+    if(cellBlocked(G.grid,G.balloons,t.x,t.y,p.passId)||(!inDanger&&danger.has(key(t.x,t.y)))){
+      p.botPath=null;p.botRepath=0;
     }
   }
-  // 상자/상대 옆이면 풍선 놓고 도망
-  if(!inDanger&&p.botPlaceCd<=0){
+  // 경로는 유효한 동안 유지한다(매번 다시 계산하면 목표가 바뀌어 오락가락하며 멈춘 것처럼 보인다)
+  let needPath=!p.botPath||!p.botPath.length;
+  if(!needPath){
+    const dest=p.botPath[p.botPath.length-1];
+    if(inDanger&&danger.has(key(dest.x,dest.y)))needPath=true;
+    else if(!inDanger&&p.botRepath<=0&&p.botPath.length>3)needPath=true;
+  }
+  if(needPath){
+    p.botRepath=2.5;
+    p.botPath=botChoosePath(p,cx,cy,danger,now);
+  }
+
+  // 상자/상대 옆이면 풍선 놓고 도망. 단, 도망갈 곳이 있을 때만(없으면 갇혀서 멈추는 원인)
+  const dangerNear=Object.values(DIRS).some(d=>danger.has(key(cx+d[0],cy+d[1])));
+  if(!inDanger&&!dangerNear&&p.botPlaceCd<=0){
     const nearBox=Object.values(DIRS).some(d=>{
       const nx=cx+d[0],ny=cy+d[1];
       return nx>=0&&nx<W&&ny>=0&&ny<H&&G.grid[ny*W+nx]===1;
     });
     const nearEnemy=G.players.some(o=>o.slot!==p.slot&&o.state!=='dead'&&Math.abs(o.x-p.x)+Math.abs(o.y-p.y)<2.2);
-    if((nearBox||nearEnemy)&&Math.random()<0.75){
-      if(hostPlace(p.slot,cx,cy)){p.botPlaceCd=1.2;p.botPath=null;p.botRepath=0;return;}
+    const enclosed=!p.botPath||!p.botPath.length;
+    if((nearBox||nearEnemy||enclosed)&&Math.random()<(enclosed?0.8:0.06)){
+      const canEscape=botEscapeAfterPlace(p,cx,cy);
+      if(canEscape||enclosed){
+        if(hostPlace(p.slot,cx,cy)){
+          p.botPlaceCd=2.3;p.botMarkAt=0;
+          p.botPath=botChoosePath(p,cx,cy,dangerCells(),now); // 놓자마자 도망 경로 확정
+          return;
+        }
+        p.botPlaceCd=0.5;
+      }else{
+        // 놓으면 갇히는 자리: 놓지 말고 다른 곳으로 이동
+        p.botPlaceCd=0.9;
+        p.botBlacklist[key(cx,cy)]=now+1200;
+        p.botPath=botChoosePath(p,cx,cy,danger,now);
+      }
     }
   }
+
   if(p.botPath&&p.botPath.length){
     const t=p.botPath[0],tx=t.x+0.5,ty=t.y+0.5;
     const dx=tx-p.x,dy=ty-p.y;
-    if(Math.abs(dx)<0.06&&Math.abs(dy)<0.06){p.botPath.shift();return;}
-    const dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
+    if(Math.abs(dx)<0.015&&Math.abs(dy)<0.015){p.botPath.shift();return;}
+    // 칸 중심에 먼저 맞춰 모서리에 걸리지 않게 이동
+    let dir;
+    if(t.x!==cx&&Math.abs(p.y-(cy+0.5))>0.09&&Math.abs(dx)>0.1){
+      dir=p.y<cy+0.5?'down':'up';
+      const ny=cy+DIRS[dir][1];
+      if(cellBlocked(G.grid,G.balloons,cx,ny,p.passId))dir=dx>0?'right':'left';
+    }else if(t.y!==cy&&Math.abs(p.x-(cx+0.5))>0.09&&Math.abs(dy)>0.1){
+      dir=p.x<cx+0.5?'right':'left';
+      const nx=cx+DIRS[dir][0];
+      if(cellBlocked(G.grid,G.balloons,nx,cy,p.passId))dir=dy>0?'down':'up';
+    }else{
+      dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
+    }
+    p.dir=dir;
+    moveEntity(p,dir,dt,G.grid,G.balloons,speedOf(p)*(inDanger?1:0.92));
+  }else if(!inDanger&&(Math.abs(p.x-(cx+0.5))>0.02||Math.abs(p.y-(cy+0.5))>0.02)){
+    const dir=Math.abs(p.x-(cx+0.5))>Math.abs(p.y-(cy+0.5))
+      ?(p.x<cx+0.5?'right':'left'):(p.y<cy+0.5?'down':'up');
     p.dir=dir;
     moveEntity(p,dir,dt,G.grid,G.balloons,speedOf(p)*0.92);
+  }else if(!inDanger){
+    // 길이 전혀 없으면(상자에 둘러싸임 등) 열린 이웃 칸으로라도 움직인다
+    const dirs=Object.keys(DIRS).filter(d=>{
+      const nx=cx+DIRS[d][0],ny=cy+DIRS[d][1];
+      return !cellBlocked(G.grid,G.balloons,nx,ny,p.passId)&&!danger.has(key(nx,ny));
+    });
+    if(dirs.length){
+      const dir=dirs[rnd(dirs.length)];
+      p.dir=dir;
+      moveEntity(p,dir,dt,G.grid,G.balloons,speedOf(p)*0.92);
+    }
   }
 }
 
@@ -725,19 +935,19 @@ function guestStart(d){
   $('result').classList.remove('on');
   show('game');resizeBoard();updateHud();
   stopTimers();
-  let last=performance.now(),sendAt=0;
   guestSendTimer=setInterval(()=>{
-    const now=performance.now(),dt=Math.min(0.05,(now-last)/1000);last=now;
     const me=G&&G.players.find(p=>p.slot===mySlot);
-    if(me&&localMe&&me.state==='alive'&&G.winner==null&&inputDir){
-      me.dir=inputDir;
-      moveEntity(localMe,inputDir,dt,G.grid,viewBalloons(),speedOf(me));
+    if(hostConn&&localMe&&me){
+      try{hostConn.send({t:'pos',x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),dir:inputDir||me.dir});}catch(e){}
     }
-    if(now-sendAt>66&&hostConn&&localMe){
-      sendAt=now;
-      try{hostConn.send({t:'pos',x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),dir:inputDir||(me?me.dir:'down')});}catch(e){}
-    }
-  },33);
+  },50);
+}
+function guestMove(dt){
+  const me=G&&G.players.find(p=>p.slot===mySlot);
+  if(me&&localMe&&me.state==='alive'&&G.winner==null&&inputDir){
+    me.dir=inputDir;
+    moveEntity(localMe,inputDir,dt,G.grid,viewBalloons(),speedOf(me));
+  }
 }
 function deserialize(s){
   return{phase:s.phase,themeIdx:s.themeIdx,grid:[...s.grid].map(Number),
@@ -800,22 +1010,28 @@ $('toLobbyBtn').onclick=()=>{
 };
 
 /* ================= 렌더링 ================= */
-const cv=$('board'),ctx=cv.getContext('2d');
-let tile=30,padTop=0;
+const cv=$('board');let ctx=cv.getContext('2d');
+let tile=30,padTop=0,boardDpr=1;
+let boardCache=null,boardCacheKey='';
 function resizeBoard(){
   const wrap=$('boardWrap');
   const availW=wrap.clientWidth||innerWidth-16;
   const availH=wrap.clientHeight||innerHeight*0.55;
   tile=Math.max(14,Math.floor(Math.min(availW/W,availH/(H+1.35))*2)/2);
   padTop=Math.round(tile*1.35);
-  const dpr=Math.min(3,devicePixelRatio||1);
+  const dpr=Math.min(2,devicePixelRatio||1);
+  boardDpr=dpr;boardCacheKey='';
   cv.width=W*tile*dpr;cv.height=(H*tile+padTop)*dpr;
   cv.style.width=(W*tile)+'px';cv.style.height=(H*tile+padTop)+'px';
   ctx.setTransform(dpr,0,0,dpr,0,padTop*dpr);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
 }
 addEventListener('resize',()=>{if($('game').classList.contains('on'))resizeBoard();});
+let hudSig='';
 function updateHud(){
   if(!G)return;
+  const sig=G.players.map(p=>[p.slot,p.name,p.char,p.state,p.balloons,p.range,p.speedLv].join(':')).join('|')+'#'+mySlot;
+  if(sig===hudSig)return;
+  hudSig=sig;
   const hud=$('hud');hud.innerHTML='';
   for(const p of G.players){
     const d=document.createElement('div');
@@ -1328,13 +1544,13 @@ function drawChar(p,x,y,now){
   const bodyG=ctx.createLinearGradient(fx,fy-s*0.62-bob,fx,fy-bob);
   bodyG.addColorStop(0,col);bodyG.addColorStop(1,col);
   ctx.fillStyle=bodyG;
-  rr(fx-s*0.3,fy-s*0.62-bob,s*0.6,s*0.56,s*0.24);ctx.fill();
+  rr(fx-s*0.38,fy-s*0.62-bob,s*0.76,s*0.56,s*0.24);ctx.fill();
   ctx.fillStyle='rgba(255,255,255,.28)';
-  rr(fx-s*0.3,fy-s*0.62-bob,s*0.6,s*0.16,s*0.1);ctx.fill();
+  rr(fx-s*0.38,fy-s*0.62-bob,s*0.76,s*0.16,s*0.1);ctx.fill();
   ctx.fillStyle='rgba(0,0,0,.16)';
-  rr(fx-s*0.3,fy-s*0.2-bob,s*0.6,s*0.14,s*0.07);ctx.fill();
+  rr(fx-s*0.38,fy-s*0.2-bob,s*0.76,s*0.14,s*0.07);ctx.fill();
   ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.2,s*0.04);
-  rr(fx-s*0.3,fy-s*0.62-bob,s*0.6,s*0.56,s*0.24);ctx.stroke();
+  rr(fx-s*0.38,fy-s*0.62-bob,s*0.76,s*0.56,s*0.24);ctx.stroke();
   if(!back){
     // 배 패치 + 지퍼
     ctx.fillStyle='rgba(255,255,255,.92)';
@@ -1357,7 +1573,7 @@ function drawChar(p,x,y,now){
   }
 
   /* 머리 */
-  const hy=fy-s*0.88-bob,hr=s*0.36;
+  const hy=fy-s*0.92-bob,hr=s*0.41;
   const hx=fx+look*s*0.03;
   ctx.save();
   ctx.translate(hx,hy);
@@ -1538,11 +1754,15 @@ function drawChar(p,x,y,now){
     ctx.restore();
   }
 }
-function draw(now){
-  requestAnimationFrame(draw);
-  if(!G||!$('game').classList.contains('on'))return;
-  const theme=THEMES[G.themeIdx];
-  ctx.clearRect(0,-padTop,W*tile,H*tile+padTop);
+function renderStaticBoard(theme){
+  // 바닥/상자/장애물/헤더는 변할 때만 오프스크린에 그려두고 매 프레임 복사만 한다.
+  // (매 프레임 다시 그리면 폰에서 프레임이 크게 떨어져 이동이 끊겨 보인다)
+  if(!boardCache)boardCache=document.createElement('canvas');
+  boardCache.width=cv.width;boardCache.height=cv.height;
+  const mainCtx=ctx;
+  ctx=boardCache.getContext('2d');
+  ctx.setTransform(boardDpr,0,0,boardDpr,0,padTop*boardDpr);
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   const bgG=ctx.createLinearGradient(0,-padTop,0,H*tile);
   bgG.addColorStop(0,theme.solidDark);bgG.addColorStop(1,theme.solid);
   ctx.fillStyle=bgG;ctx.fillRect(0,-padTop,W*tile,H*tile+padTop);
@@ -1560,26 +1780,42 @@ function draw(now){
   ctx.strokeRect(0,0,W*tile,H*tile);
   ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=Math.max(1,tile*0.04);
   ctx.strokeRect(tile*0.07,tile*0.07,W*tile-tile*0.14,H*tile-tile*0.14);
-  for(const k in G.items){const[x,y]=k.split(',').map(Number);drawItem(G.items[k],x,y,now);}
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
     const t=G.grid[y*W+x];
     if(t===1)drawBox(theme,x,y);else if(t===2)drawSolid(theme,x,y);
   }
+  ctx=mainCtx;
+}
+let lastFrameAt=0;
+function draw(now){
+  requestAnimationFrame(draw);
+  const dt=lastFrameAt?Math.min(0.05,(now-lastFrameAt)/1000):0.016;
+  lastFrameAt=now;
+  if(!G||!$('game').classList.contains('on'))return;
+  // 이동/봇/폭발 판정을 렌더 프레임과 같은 주기로 돌려 끊김 없이 움직인다
+  if(isHost)hostTick(dt,now);else guestMove(dt);
+  const theme=THEMES[G.themeIdx];
+  const cacheKey=G.themeIdx+'|'+tile+'|'+boardDpr+'|'+G.grid.join('');
+  if(cacheKey!==boardCacheKey){boardCacheKey=cacheKey;renderStaticBoard(theme);}
+  ctx.drawImage(boardCache,0,-padTop,W*tile,H*tile+padTop);
+  for(const k in G.items){const[x,y]=k.split(',').map(Number);drawItem(G.items[k],x,y,now);}
   for(const b of viewBalloons())drawBalloon(b,Date.now());
   for(const bl of G.blasts){
     if(isHost){if(Date.now()<bl.until)drawBlast(bl,now);}
     else if(!bl._localUntil||now<bl._localUntil)drawBlast(bl,now);
   }
-  // 캐릭터: 발 y 순으로 그려 겹침 자연스럽게
-  const sorted=[...G.players].sort((a,b)=>dispPos(a).y-dispPos(b).y);
+  // 캐릭터: 표시 위치를 프레임당 한 번만 계산하고 발 y 순으로 그린다
+  const disp=new Map();
+  for(const p of G.players)disp.set(p.slot,dispPos(p,dt));
+  const sorted=[...G.players].sort((a,b)=>disp.get(a.slot).y-disp.get(b.slot).y);
   for(const p of sorted){
-    const d=dispPos(p);
-    p._moving=Math.hypot(d.x-(p._px??d.x),d.y-(p._py??d.y))>0.002;
+    const d=disp.get(p.slot);
+    p._moving=Math.hypot(d.x-(p._px??d.x),d.y-(p._py??d.y))>0.0012;
     p._px=d.x;p._py=d.y;
     drawChar(p,d.x,d.y,now);
   }
 }
-function dispPos(p){
+function dispPos(p,dt){
   if(p.slot===mySlot){
     if(isHost)return{x:p.x,y:p.y};
     if(localMe)return{x:localMe.x,y:localMe.y};
@@ -1588,7 +1824,7 @@ function dispPos(p){
   if(!r){r=renderPos[p.slot]={x:p.x,y:p.y};}
   const dx=p.x-r.x,dy=p.y-r.y;
   if(Math.hypot(dx,dy)>2.5){r.x=p.x;r.y=p.y;}
-  else{r.x+=dx*0.35;r.y+=dy*0.35;}
+  else{const k=1-Math.exp(-(dt||0.016)*16);r.x+=dx*k;r.y+=dy*k;}
   return r;
 }
 requestAnimationFrame(draw);
