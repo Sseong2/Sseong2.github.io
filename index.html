@@ -535,7 +535,8 @@ function updateRtt(r){
   // 빠른 표본에는 빨리, 느린 표본에는 천천히 반응해 가장 빠른 경로를 기준으로 삼는다
   netRtt=netRtt?netRtt+(r-netRtt)*(r<netRtt?0.5:0.12):r;
 }
-let rtcPeer=null,rtcConn=null,rtcCode='',rtcTries=0,rtcRetryTimer=null,lastHostPingPt=0;
+let rtcPeer=null,rtcConn=null,rtcCode='',rtcTries=0,rtcRetryTimer=null,lastHostPingPt=0,lastRtcRxAt=0,lastRelayPosAt=0;
+const pendingFastRtc=new Map(); // 방장: 등록 전 도착한 게스트 fast 채널 보관
 let localMe=null;    // guest local player sim {x,y,passId}
 let posSeq=0,lastAckChecked=0;const sentPosHist=new Map(); // 보낸 위치 seq->좌표 (서버 ack와 정확히 비교)
 let lastMoveVec=null,lastMoveAt=0; // 마지막 이동 방향 (멈춘 뒤 뒤쪽 보정 방지용)
@@ -945,7 +946,7 @@ $('leaveBtn').onclick=()=>leaveAll();
 $('exitBtn').onclick=()=>{
   ensureAudio();
   $('confirmSub').textContent=isHost
-    ?'방장이 나가면 방이 끝나고 친구들도 홈으로 돌아가요.'
+    ?'방장이 나가면 친구들은 대기실로 이동하고, 남은 사람 중 한 명이 새 방장이 돼요.'
     :'나가면 이 방으로 다시 들어올 수 없어요.';
   $('confirmExit').classList.add('on');
 };
@@ -961,8 +962,15 @@ function leaveAll(opts){
   // 상대에게 명시적으로 알린다 (창 전환으로 인한 끊김과 구분)
   if(!opts.remote){
     if(isHost&&roomCode){
-      for(const c of conns.keys())try{c.send({t:'hostleave'});}catch(e){}
-      clearPresence();
+      const mig=buildHostMigration();
+      if(mig){
+        // 방장이 나가도 방은 끝나지 않는다: 남은 전원이 대기실로 이동하고
+        // 한 명이 새 방장이 되어 같은 코드로 이어간다. presence는 새 방장이 덮어쓴다.
+        for(const c of conns.keys())try{hostSendAll(c,mig,1);}catch(e){}
+      }else{
+        for(const c of conns.keys())try{c.send({t:'hostleave'});}catch(e){}
+        clearPresence();
+      }
     }else if(!isHost&&hostConn){
       try{hostConn.send({t:'bye'});}catch(e){}
     }
@@ -990,6 +998,69 @@ function leaveAll(opts){
   show('home');
   setTimeout(()=>{intentionalLeave=false;},300);
 }
+/* ---------- 방장 승계 ----------
+   방장이 명시적으로 나가면 남은 게스트 전원이 대기실로 이동하고,
+   접속 중인 게스트 중 한 명이 새 방장(슬롯 0)이 되어 같은 방 코드로
+   릴레이/presence를 이어받는다. 나머지 게스트는 새 방장에게 hello를
+   다시 보내 같은 대기실에 재등록된다. 혼자 남으면 혼자 대기실에 남아
+   봇 채우기로 시작할 수 있다. */
+let handledMigrationId=null;
+function buildHostMigration(){
+  const now=Date.now();
+  const entries=[...conns.entries()]
+    .filter(([,slot])=>slot>0&&lobby.players[slot]&&lobby.players[slot].gid)
+    .sort((a,b)=>a[1]-b[1]);
+  if(!entries.length)return null;
+  const online=entries.filter(([c])=>!c._offline&&now-(c._lastSeen||0)<15000);
+  const succSlot=(online[0]||entries[0])[1];
+  const remaining=lobby.players
+    .map((p,i)=>p&&i>0?{...p}:null).filter(Boolean);
+  const succ=remaining.find(p=>p.gid===lobby.players[succSlot].gid);
+  const ordered=[succ,...remaining.filter(p=>p!==succ)];
+  ordered.forEach(p=>{if(p===succ)p.offline=false;});
+  while(ordered.length<3)ordered.push(null);
+  return{t:'hostmigrate',mid:'m'+Math.random().toString(36).slice(2,10),
+    code:roomCode,successorGid:succ.gid,successorName:succ.name,
+    lobby:{players:ordered.slice(0,3),mapSel:lobby.mapSel,botFill:lobby.botFill}};
+}
+function handleHostMigration(d){
+  if(!d||d.t!=='hostmigrate'||isHost||intentionalLeave)return;
+  if(d.mid&&d.mid===handledMigrationId)return;
+  handledMigrationId=d.mid||null;
+  const code=d.code||roomCode;
+  const newLobby=d.lobby;
+  if(!code||!newLobby||!Array.isArray(newLobby.players))return;
+  const myIdx=newLobby.players.findIndex(p=>p&&p.gid===myGuestId);
+  if(myIdx<0){toast('방장이 나가서 방에서 나왔어요.');leaveAll({remote:true});return;}
+  clearResultReturn();
+  $('confirmExit').classList.remove('on');
+  $('result').classList.remove('on');
+  stopFastRtc();
+  try{if(peer)peer.destroy();}catch(e){}
+  peer=null;
+  if(d.successorGid===myGuestId){
+    // 새 방장: 같은 코드로 호스트 릴레이/presence를 이어받는다
+    roomCode=code;isHost=true;mySlot=0;sessionRole='host';intentionalLeave=false;
+    lobby=newLobby;
+    if(!lobby.players[0])lobby.players[0]={name:myName,char:'random',color:COLORS[0],gid:myGuestId};
+    lobby.players[0].gid=myGuestId;lobby.players[0].offline=false;
+    conns.clear();hostConn=null;
+    resetGameView();
+    show('lobby');renderLobby();
+    setConnStatus('연결 준비 중…',true);
+    startHostRelay(roomCode);
+    startPeerHost(roomCode,true,0);
+    saveHostSession();requestWakeLock();
+    toast('방장이 나가서 내가 새 방장이 됐어요. 대기실에서 다시 시작할 수 있어요.');
+  }else{
+    // 나머지 게스트: 대기실로 이동하고 새 방장에게 재등록한다
+    mySlot=myIdx;
+    enterLobbyFromGame({lobby:newLobby,code});
+    enterGuestReconnect('방장이 나가서 대기실로 이동했어요. 새 방장('+(d.successorName||'친구')+')에게 연결 중…');
+    if(guestJoin)guestJoin.hsid=null; // 옛 방장 유언 무시
+    toast('방장이 나가서 대기실로 이동했어요. 새 방장은 '+(d.successorName||'친구')+'예요.');
+  }
+}
 function stopTimers(){clearInterval(hostTickTimer);clearInterval(guestSendTimer);clearTimeout(joinTimer);hostTickTimer=guestSendTimer=null;}
 
 /* ================= 네트워크 ================= */
@@ -1003,7 +1074,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229f';
+const APP_V='20261229g';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1326,6 +1397,10 @@ function guestRelaySend(msg,qos){
   // 릴레이 전송은 그대로 유지하므로 직접 연결이 끊겨도 게임은 이어진다.
   if(rtcConn&&rtcConn.open&&(msg.t==='pos'||msg.t==='place'||msg.t==='ping'||msg.t==='hostpong')){
     try{rtcConn.send(msg);}catch(e){}
+    // 직접 채널이 건강하면(최근 수신 있음) 위치는 릴레이로 중복 전송하지 않는다.
+    // 400ms마다 한 번은 릴레이로도 보내 폴백 경로와 방장 명단을 유지한다.
+    if(msg.t==='pos'&&Date.now()-lastRtcRxAt<3000&&Date.now()-lastRelayPosAt<400)return true;
+    if(msg.t==='pos')lastRelayPosAt=Date.now();
   }
   const payload=relayEnvelope(myGuestId,'host',msg);
   const topic=relayTopic(guestJoin?guestJoin.code:roomCode,'g');
@@ -1396,12 +1471,12 @@ function startFastRtc(code){
   const attempt=()=>{
     if(isHost||intentionalLeave||rtcCode!==code)return;
     if(rtcConn&&rtcConn.open)return;
-    if(++rtcTries>5)return;
+    rtcTries++; // 방에 있는 동안은 백오프하며 계속 시도한다 (직접 연결이 열리면 지연이 크게 준다)
     try{if(rtcPeer)rtcPeer.destroy();}catch(e){}
     rtcConn=null;
     const schedule=()=>{
       clearTimeout(rtcRetryTimer);
-      rtcRetryTimer=setTimeout(()=>{if(rtcCode===code&&!(rtcConn&&rtcConn.open))attempt();},6000);
+      rtcRetryTimer=setTimeout(()=>{if(rtcCode===code&&!(rtcConn&&rtcConn.open))attempt();},Math.min(6000+rtcTries*1500,20000));
     };
     let p;
     try{p=new Peer(PEER_OPTS);}catch(e){schedule();return;}
@@ -1414,7 +1489,7 @@ function startFastRtc(code){
       conn.on('open',()=>{if(rtcPeer===p&&rtcCode===code)rtcConn=conn;});
       conn.on('data',d=>{
         if(rtcCode!==code||!d)return;
-        lastHostMsgAt=Date.now();
+        lastHostMsgAt=Date.now();lastRtcRxAt=Date.now();
         if(d.t==='state'||d.t==='pong'||d.t==='hostping')guestOnData(d);
       });
       const drop=()=>{if(rtcConn===conn)rtcConn=null;schedule();};
@@ -1427,7 +1502,7 @@ function startFastRtc(code){
   attempt();
 }
 function stopFastRtc(){
-  rtcCode='';rtcConn=null;clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
+  rtcCode='';rtcConn=null;lastRtcRxAt=0;clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
   try{if(rtcPeer)rtcPeer.destroy();}catch(e){}
   rtcPeer=null;
 }
@@ -1541,6 +1616,7 @@ function connectGuestBroker(url,code){
       return;
     }
     if(guestJoin)guestJoin.hostbyeAt=0;
+    if(d.t==='hostmigrate'){handleHostMigration(d);return;}
     if(d.t==='hostleave'){
       toast('방장이 나가서 방이 끝났어요.');
       leaveAll({remote:true});
@@ -1610,10 +1686,11 @@ $('createBtn').onclick=()=>{
 };
 function startHost(code,restoredLobby,restoredG,keepCode){
   roomCode=code;isHost=true;mySlot=0;sessionRole='host';intentionalLeave=false;
-  lobby=restoredLobby||{players:[{name:myName,char:'random',
+  lobby=restoredLobby||{players:[{name:myName,char:'random',gid:myGuestId,
     color:validColor(localStorage.getItem('ppongColor'))?localStorage.getItem('ppongColor'):COLORS[0]},null,null],
     mapSel:'random',botFill:true};
-  if(!lobby.players[0])lobby.players[0]={name:myName,char:'random',color:COLORS[0]};
+  if(!lobby.players[0])lobby.players[0]={name:myName,char:'random',color:COLORS[0],gid:myGuestId};
+  if(!lobby.players[0].gid)lobby.players[0].gid=myGuestId;
   G=restoredG||null;
   $('homeErr').textContent='';
   if(G&&G.phase==='game'){
@@ -1642,19 +1719,22 @@ function startPeerHost(code,keepCode,tries){
   peer.on('connection',conn=>{
     const meta=conn.metadata||{};
     if(meta.fast&&meta.gid){
-      // 이미 릴레이로 참가한 게스트의 위치 가속 채널: 기존 연결에 붙인다
-      const existing=[...conns.keys()].find(k=>k._guestId===meta.gid);
-      if(existing){
-        existing._rtc=conn;
+      // 게스트의 위치 가속 채널. 릴레이 등록 전이면 보관했다가 등록 때 붙인다.
+      const attach=target=>{
+        target._rtc=conn;target._rtcRxAt=Date.now();
         conn.on('data',d=>{
-          existing._lastSeen=Date.now();
-          if(d&&(d.t==='pos'||d.t==='place'||d.t==='ping'||d.t==='hostpong'))hostOnData(existing,d);
+          target._lastSeen=Date.now();target._rtcRxAt=Date.now();
+          if(d&&(d.t==='pos'||d.t==='place'||d.t==='ping'||d.t==='hostpong'))hostOnData(target,d);
         });
-        const drop=()=>{if(existing._rtc===conn)existing._rtc=null;};
+        const drop=()=>{if(target._rtc===conn)target._rtc=null;};
         conn.on('close',drop);conn.on('error',drop);
-        return;
+      };
+      const existing=[...conns.keys()].find(k=>k._guestId===meta.gid);
+      if(existing)attach(existing);
+      else{
+        pendingFastRtc.set(meta.gid,{conn,attach,at:Date.now()});
+        conn.on('close',()=>{const pf=pendingFastRtc.get(meta.gid);if(pf&&pf.conn===conn)pendingFastRtc.delete(meta.gid);});
       }
-      try{conn.close();}catch(e){}
       return;
     }
     setConnStatus('친구가 접속하는 중…',true);
@@ -1671,8 +1751,12 @@ function startPeerHost(code,keepCode,tries){
   });
   peer.on('error',e=>{
     if(e.type==='unavailable-id'){
-      // 복구한 방은 코드를 바꾸지 않는다 (릴레이로 계속 동작)
-      if(!keepCode&&tries<8&&conns.size===0&&!G){
+      // 복구/승계한 방은 코드를 바꾸지 않는다 (릴레이로 계속 동작).
+      // 옛 방장의 Peer가 잠깐 남아 있을 수 있어 조금 뒤 다시 시도한다.
+      if(keepCode&&tries<6&&isHost&&roomCode===code){
+        try{peer.destroy();}catch(_){}
+        setTimeout(()=>{if(isHost&&roomCode===code)startPeerHost(code,true,tries+1);},2000);
+      }else if(!keepCode&&tries<8&&conns.size===0&&!G){
         try{peer.destroy();}catch(_){}
         startHost(makeCode(),null,null,false);
       }
@@ -1766,6 +1850,7 @@ function tryJoinPeer(code,attempt){
         guestJoin={code,settled:true,reconnect:false,activeClient:null,timer:null,lastPingAt:0};
         startGuestTimers();
       }
+      if(d&&d.t==='hostmigrate'){handleHostMigration(d);return;}
       if(d&&d.t==='hostleave'){toast('방장이 나가서 방이 끝났어요.');leaveAll({remote:true});return;}
       guestOnData(d);
     });
@@ -1819,13 +1904,16 @@ addEventListener('online',()=>{
 
 /* ---------- 호스트 데이터 처리 ---------- */
 function hostSendAll(conn,msg,qos){
+  const rtcOk=conn._rtc&&conn._rtc.open&&(msg.t==='state'||msg.t==='pong'||msg.t==='hostping');
+  if(rtcOk)try{conn._rtc.send(msg);}catch(e){}
+  // 직접 채널이 건강하면 가벼운 상태는 릴레이 중복을 500ms에 한 번으로 줄인다.
+  // 격자/아이템이 바뀐 중요 상태(QoS1)는 릴레이로도 항상 보낸다.
+  if(rtcOk&&msg.t==='state'&&qos!==1&&conn._rtcRxAt&&Date.now()-conn._rtcRxAt<3000
+     &&Date.now()-(conn._lastRelayStateAt||0)<500)return;
+  if(msg.t==='state')conn._lastRelayStateAt=Date.now();
   // 릴레이 게스트에게는 브로커 전부에 같은 복사본을 보내 먼저 도착한 것을 쓰게 한다
   if(conn.sendMulti)conn.sendMulti(msg,qos);
   else try{conn.send(msg,qos);}catch(e){}
-  // WebRTC 직접 채널이 열려 있으면 상태는 그쪽으로도 보낸다 (중복은 상태 번호로 걸러짐)
-  if(conn._rtc&&conn._rtc.open&&(msg.t==='state'||msg.t==='pong'||msg.t==='hostping')){
-    try{conn._rtc.send(msg);}catch(e){}
-  }
 }
 function broadcastLobby(){
   const msg={t:'lobby',lobby,code:roomCode};
@@ -1837,6 +1925,11 @@ function hostSendResume(conn,slot){
   const inGame=G&&G.phase==='game';
   hostSendAll(conn,{t:inGame?'resume':'welcome',slot,code:roomCode,lobby,hsid:hostRelaySid,
     state:inGame?serialize():null,v:APP_V});
+}
+function attachPendingFastRtc(conn){
+  if(!conn._guestId)return;
+  const pf=pendingFastRtc.get(conn._guestId);
+  if(pf){pendingFastRtc.delete(conn._guestId);if(pf.conn.open!==false)pf.attach(conn);}
 }
 function hostOnData(conn,d){
   if(!d||!d.t)return;
@@ -1854,7 +1947,7 @@ function hostOnData(conn,d){
     const reclaim=lobby.players.findIndex(p=>p&&d.gid&&p.gid===d.gid);
     if(reclaim>=0){
       for(const [old,slot] of [...conns.entries()])if(slot===reclaim&&old!==conn)conns.delete(old);
-      conns.set(conn,reclaim);
+      conns.set(conn,reclaim);attachPendingFastRtc(conn);
       markGuestOnline(conn);
       setConnStatus('친구가 다시 연결됐어요');
       hostSendResume(conn,reclaim);
@@ -1870,7 +1963,7 @@ function hostOnData(conn,d){
     lobby.players[slot]={name:String(d.name||(tomb&&tomb.name)||'플레이어').slice(0,8),
       char:tomb?tomb.char:'random',
       color:assignLobbyColor(slot,tomb?tomb.color:d.color),gid:d.gid||conn._guestId||null,offline:false};
-    conns.set(conn,slot);
+    conns.set(conn,slot);attachPendingFastRtc(conn);
     conn._offline=false;
     setConnStatus('친구가 참가했어요');
     hostSendResume(conn,slot);
@@ -1878,6 +1971,12 @@ function hostOnData(conn,d){
     return;
   }
   if(d.t==='bye'){hostOnLeave(conn,true);return;}
+  // 승계 메시지를 놓친 게스트가 핑/위치를 보내오면 로비 명단으로 재등록해
+  // welcome(새 대기실)을 보내준다. 옛 게임 화면에 혼자 남지 않게.
+  if(!conns.has(conn)&&conn._guestId){
+    const known=lobby.players.find(p=>p&&p.gid===conn._guestId);
+    if(known)hostOnData(conn,{t:'hello',gid:conn._guestId,name:known.name,sid:conn._sid});
+  }
   if(d.t==='hostpong'){if(d.pt)updateRtt(Date.now()-d.pt);return;}
   if(d.t==='ping'){if(conn._offline)markGuestOnline(conn);
     if(d.pt&&d.pt>(conn._lastPingPt||0)){
@@ -1933,6 +2032,7 @@ function hostOnLeave(conn,explicit,reason){
 function guestOnData(d){
   if(!d||!d.t)return;
   lastHostMsgAt=Date.now();
+  if(d.t==='hostmigrate'){handleHostMigration(d);return;}
   if(d.t==='hostping'){
     if(d.pt&&d.pt>lastHostPingPt){lastHostPingPt=d.pt;
       try{hostConn.send({t:'hostpong',pt:d.pt},0);}catch(e){}}
@@ -2057,10 +2157,10 @@ function serializeLight(){
   }
   return{state:s,changed};
 }
-function broadcastState(force){
+function broadcastState(force,minGap){
   if(!G||G.phase!=='game')return;
   const now=Date.now();
-  if(now-lastBcastAt<(force?6:14))return; // 프레임 주기(약 60회), 중요 이벤트는 즉시
+  if(now-lastBcastAt<(minGap!=null?minGap:(force?6:14)))return; // 프레임 주기(약 60회), 중요 이벤트는 즉시
   lastBcastAt=now;
   const{state,changed}=serializeLight();
   const msg={t:'state',state};
@@ -2082,6 +2182,7 @@ function hostAcceptPos(slot,d){
   p.x=nx;p.y=ny;p.lastPosAt=Date.now();p._mv=d.mv?1:0;
   if(DIRS[d.dir])p.dir=d.dir;
   updateSnap(slot,p.x,p.y,d.ts,p.dir,d.seq,d.mv);
+  broadcastState(false,8); // 다른 게스트에게 프레임 대기 없이 바로 전파
   if(p.passId!=null){const b=G.balloons.find(b=>b.id===p.passId);if(!b||balloonExited(p.x,p.y,b))p.passId=null;}
 }
 function hostPlace(slot,gx,gy){
@@ -2430,8 +2531,8 @@ let lastStateN=0,lastPosSentAt=0;
    앞당겨 그리는 보상(lead)을 더해 상대 반응 지연을 최대한 줄인다.
    보상은 표시 속도 상한과 감쇠 외삽 안에서만 동작해 순간이동/뒤로
    이동이 생기지 않는다. */
-function interpMs(){return netRtt?Math.max(32,Math.min(72,32+netJitter*0.45)):45;}
-function leadMs(){return Math.max(0,Math.min(60,(netRtt/2-interpMs())*0.65));}
+function interpMs(){return netRtt?Math.max(28,Math.min(68,28+netJitter*0.45)):42;}
+function leadMs(){return Math.max(0,Math.min(75,(netRtt/2-interpMs())*0.75));}
 function updateSnap(slot,x,y,ts,dir,seq,mv){
   const arrival=performance.now();
   let sn=snapVel[slot];
@@ -2458,7 +2559,7 @@ function updateSnap(slot,x,y,ts,dir,seq,mv){
 function sendGuestPos(force){
   if(isHost||!hostConn||!localMe||!G||G.phase!=='game')return;
   const now=Date.now();
-  if(!force&&now-lastPosSentAt<12)return;
+  if(!force&&now-lastPosSentAt<8)return;
   lastPosSentAt=now;
   const me=G.players.find(p=>p.slot===mySlot);
   const seq=++posSeq;
@@ -4039,7 +4140,7 @@ function draw(now){
   lastFrameAt=now;
   if(!G||!$('game').classList.contains('on'))return;
   // 이동/봇/폭발 판정을 렌더 프레임과 같은 주기로 돌려 끊김 없이 움직인다
-  if(isHost){hostTick(dt,now);broadcastState(false);}else guestMove(dt);
+  if(isHost){hostTick(dt,now);broadcastState(false);}else{guestMove(dt);sendGuestPos(false);}
   const theme=THEMES[G.themeIdx];
   const cacheKey=G.themeIdx+'|'+tile+'|'+boardDpr+'|'+G.grid.join('');
   if(cacheKey!==boardCacheKey){boardCacheKey=cacheKey;renderStaticBoard(theme);}
