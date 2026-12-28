@@ -15,8 +15,10 @@ window.__peerFallback=function(){
 </script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="__peerFallback()"></script>
 <style>
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
-  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#fff7ed;font-family:"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#3f3654}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#fff7ed;font-family:"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#3f3654;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  /* 게임 화면은 더블탭/핀치 확대 금지 (조작 버튼 포함 전체) */
+  #game,#game *{touch-action:none}
   .screen{display:none;height:100dvh;flex-direction:column;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
   .screen.on{display:flex}
   .title{text-align:center;font-weight:900;letter-spacing:1px;line-height:1.1}
@@ -1156,7 +1158,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229j';
+const APP_V='20261229k';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -4577,6 +4579,13 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>{if(keyMap[e.key]&&inputDir===keyMap[e.key])setInput(null);});
 document.addEventListener('touchmove',e=>{if($('game').classList.contains('on'))e.preventDefault();},{passive:false});
+/* 더블탭/핀치/제스처 확대 차단 (iOS Safari gesture 이벤트 포함).
+   조작은 pointer 이벤트로 처리되므로 십자 스와이프·물풍선 동시 터치는 그대로 동작한다. */
+for(const ev of['gesturestart','gesturechange','gestureend'])
+  document.addEventListener(ev,e=>e.preventDefault(),{passive:false});
+$('game').addEventListener('dblclick',e=>e.preventDefault());
+for(const el of[dpad,$('bombBtn'),$('boardWrap')])
+  el.addEventListener('touchend',e=>e.preventDefault(),{passive:false});
 
 /* ================= 세션 자동 복구 =================
    창 전환으로 페이지가 재시작/새로고침돼도 최근 세션이면 같은 방으로 돌아간다. */
