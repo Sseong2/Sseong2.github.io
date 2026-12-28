@@ -221,8 +221,11 @@ function cellBlocked(grid,balloons,x,y,ignoreId){
   for(const b of balloons)if(b.gx===x&&b.gy===y&&b.id!==ignoreId)return true;
   return false;
 }
+/* 충돌 판정: 지름 0.86칸 원(발 기준). 자유 이동이 가능하면서도
+   막다른 칸에서는 틈이 0.14칸뿐이라 크게 흔들리지 않는다. */
+const HIT_R=0.43;
 function circleBlocked(grid,balloons,x,y,ignoreId){
-  const r=0.30;
+  const r=HIT_R;
   const x0=Math.floor(x-r),x1=Math.floor(x+r),y0=Math.floor(y-r),y1=Math.floor(y+r);
   for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){
     if(!cellBlocked(grid,balloons,cx,cy,ignoreId))continue;
@@ -232,115 +235,83 @@ function circleBlocked(grid,balloons,x,y,ignoreId){
   return false;
 }
 const DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
-/* 캐릭터 판정은 정확히 1칸(발 기준). 칸 중심선을 따라 움직이고,
-   방향 전환은 교차 칸 중심에 맞춰 이뤄진다. 막다른 칸에서는 중심에 딱 맞게 서고 흔들리지 않는다. */
-const OPP={up:'down',down:'up',left:'right',right:'left'};
-function isCenter(v){return Math.abs(v-(Math.floor(v)+0.5))<1e-6;}
-function cellOpen(grid,balloons,x,y,ignoreId){return !cellBlocked(grid,balloons,x,y,ignoreId);}
-function canEnterFrom(grid,balloons,cx,cy,dir,ignoreId){
-  const d=DIRS[dir];
-  return cellOpen(grid,balloons,cx+d[0],cy+d[1],ignoreId);
-}
-function openingAhead(e,moveDir,wantDir,grid,balloons){
-  const cx=Math.floor(e.x),cy=Math.floor(e.y),d=DIRS[moveDir];
-  for(let i=1;i<=2;i++){
-    const x=cx+d[0]*i,y=cy+d[1]*i;
-    if(!cellOpen(grid,balloons,x,y,e.passId))return false;
-    if(canEnterFrom(grid,balloons,x,y,wantDir,e.passId))return true;
+/* 자유 이동: 칸 중심선에 묶이지 않고 연속 좌표로 움직이며 방향 전환도 즉시 이뤄진다.
+   벽에 걸리면 접촉 지점까지만 가고, 꺾을 수 있는 레인이 옆에 있으면
+   코너 어시스트로 옆으로 미끄러지듯 정렬해 모서리에 걸려 멈추지 않는다. */
+function tryMove(e,dx,dy,grid,balloons){
+  if(!circleBlocked(grid,balloons,e.x+dx,e.y+dy,e.passId)){
+    e.x+=dx;e.y+=dy;return Math.hypot(dx,dy);
   }
-  return false;
-}
-function alignDirFor(e,dir,grid,balloons){
-  // dir로 가기 전에 맞춰야 할 칸 중심 방향(없으면 null)
-  if(dir==='left'||dir==='right'){
-    if(isCenter(e.y))return null;
-    let best=null,bestScore=1e9;
-    for(const r of[Math.floor(e.y)-1,Math.floor(e.y),Math.floor(e.y)+1]){
-      if(r<0||r>=H)continue;
-      const dist=Math.abs(e.y-(r+0.5));
-      const open=cellOpen(grid,balloons,Math.floor(e.x),r,e.passId)
-        &&canEnterFrom(grid,balloons,Math.floor(e.x),r,dir,e.passId);
-      const score=dist+(open?0:10);
-      if(score<bestScore){bestScore=score;best=r;}
-    }
-    return e.y<best+0.5?'down':'up';
-  }else{
-    if(isCenter(e.x))return null;
-    let best=null,bestScore=1e9;
-    for(const c of[Math.floor(e.x)-1,Math.floor(e.x),Math.floor(e.x)+1]){
-      if(c<0||c>=W)continue;
-      const dist=Math.abs(e.x-(c+0.5));
-      const open=cellOpen(grid,balloons,c,Math.floor(e.y),e.passId)
-        &&canEnterFrom(grid,balloons,c,Math.floor(e.y),dir,e.passId);
-      const score=dist+(open?0:10);
-      if(score<bestScore){bestScore=score;best=c;}
-    }
-    return e.x<best+0.5?'right':'left';
+  let lo=0,hi=1;
+  for(let i=0;i<10;i++){
+    const mid=(lo+hi)/2;
+    if(circleBlocked(grid,balloons,e.x+dx*mid,e.y+dy*mid,e.passId))hi=mid;else lo=mid;
   }
+  e.x+=dx*lo;e.y+=dy*lo;
+  return Math.hypot(dx,dy)*lo;
+}
+function depenetrate(e,grid,balloons){
+  // 풍선이 겹친 자리에 놓이는 등으로 판정이 파묻힌 경우 밖으로 밀어낸다
+  for(let iter=0;iter<4;iter++){
+    let pushed=false;
+    const x0=Math.floor(e.x-HIT_R),x1=Math.floor(e.x+HIT_R);
+    const y0=Math.floor(e.y-HIT_R),y1=Math.floor(e.y+HIT_R);
+    for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){
+      if(!cellBlocked(grid,balloons,cx,cy,e.passId))continue;
+      const nx=clamp(e.x,cx,cx+1),ny=clamp(e.y,cy,cy+1);
+      let vx=e.x-nx,vy=e.y-ny;
+      const d2=vx*vx+vy*vy;
+      if(d2>=HIT_R*HIT_R)continue;
+      if(d2>1e-9){
+        const d=Math.sqrt(d2),push=(HIT_R-d)+0.001;
+        e.x+=vx/d*push;e.y+=vy/d*push;
+      }else{
+        // 중심이 칸 안에 있음: 가장 가까운 변 밖으로
+        const dl=e.x-cx,dr=cx+1-e.x,du=e.y-cy,dd=cy+1-e.y;
+        const m=Math.min(dl,dr,du,dd);
+        if(m===dl)e.x=cx-HIT_R-0.001;else if(m===dr)e.x=cx+1+HIT_R+0.001;
+        else if(m===du)e.y=cy-HIT_R-0.001;else e.y=cy+1+HIT_R+0.001;
+      }
+      pushed=true;
+    }
+    e.x=clamp(e.x,HIT_R,W-HIT_R);e.y=clamp(e.y,HIT_R,H-HIT_R);
+    if(!pushed)break;
+  }
+}
+function cornerAssist(e,dir,amount,grid,balloons){
+  const d=DIRS[dir],horiz=d[0]!==0;
+  const pos=horiz?e.y:e.x;
+  const base=Math.floor(pos-0.5)+0.5;
+  let best=null,bestOff=1e9;
+  for(const cand of[base,base+1]){
+    const off=cand-pos;
+    if(Math.abs(off)<0.008||Math.abs(off)>0.85)continue;
+    // 정렬했을 때 가려는 방향 앞이 열려 있는 레인만 후보로 삼는다
+    const px=horiz?e.x+d[0]*0.55:cand;
+    const py=horiz?cand:e.y+d[1]*0.55;
+    if(circleBlocked(grid,balloons,px,py,e.passId))continue;
+    if(Math.abs(off)<bestOff){bestOff=Math.abs(off);best=off;}
+  }
+  if(best==null)return false;
+  const slide=clamp(best,-amount,amount);
+  const moved=horiz?tryMove(e,0,slide,grid,balloons):tryMove(e,slide,0,grid,balloons);
+  return moved>0.0005;
 }
 function moveEntity(e,dir,dt,grid,balloons,speed){
-  if(!dir){e._moveDir=null;return;}
-  if(dt<=0)return;
-  let step=speed*dt;
-  for(let iter=0;iter<8&&step>1e-9;iter++){
-    if(isCenter(e.x))e.x=Math.floor(e.x)+0.5;
-    if(isCenter(e.y))e.y=Math.floor(e.y)+0.5;
-    if(isCenter(e.x)&&isCenter(e.y)){
-      const cx=Math.floor(e.x),cy=Math.floor(e.y);
-      if(canEnterFrom(grid,balloons,cx,cy,dir,e.passId))e._moveDir=dir;
-      else if(e._moveDir&&e._moveDir!==dir&&OPP[e._moveDir]!==dir
-        &&canEnterFrom(grid,balloons,cx,cy,e._moveDir,e.passId)
-        &&openingAhead(e,e._moveDir,dir,grid,balloons)){
-        // 꺾을 수 있는 교차로가 앞에 있어 그쪽으로 계속 간다
-      }else{e._moveDir=null;break;}
-      const d=DIRS[e._moveDir],seg=Math.min(step,1);
-      e.x+=d[0]*seg;e.y+=d[1]*seg;step-=seg;
-    }else{
-      if(!e._moveDir||OPP[e._moveDir]===dir){
-        e._moveDir=alignDirFor(e,dir,grid,balloons)||dir;
-      }else if(e._moveDir!==dir){
-        // 방금 지난 교차로에서 꺾을 수 있으면 되돌아가 꺾는다
-        const horiz=e._moveDir==='left'||e._moveDir==='right';
-        const pos=horiz?e.x:e.y;
-        const prevCenter=(e._moveDir==='right'||e._moveDir==='down')
-          ?Math.floor(pos-0.5)+0.5:Math.ceil(pos-0.5)+0.5;
-        const backDist=Math.abs(pos-prevCenter);
-        if(backDist>1e-6&&backDist<0.34){
-          const pcx=horiz?Math.floor(prevCenter):Math.floor(e.x);
-          const pcy=horiz?Math.floor(e.y):Math.floor(prevCenter);
-          if(canEnterFrom(grid,balloons,pcx,pcy,dir,e.passId))e._moveDir=OPP[e._moveDir];
-        }
-      }
-      const d=DIRS[e._moveDir];
-      // 다음 칸 중심이 막혀 있으면(풍선이 새로 놓인 경우 등) 현재 칸 중심으로 되돌아간다
-      {
-        const horiz=d[0]!==0,pos=horiz?e.x:e.y;
-        const nextCenter=(d[0]>0||d[1]>0)?Math.floor(pos-0.5)+1.5:Math.ceil(pos-0.5)-0.5;
-        const ncx=horiz?Math.floor(nextCenter):Math.floor(e.x);
-        const ncy=horiz?Math.floor(e.y):Math.floor(nextCenter);
-        if((ncx!==Math.floor(e.x)||ncy!==Math.floor(e.y))
-          &&cellBlocked(grid,balloons,ncx,ncy,e.passId)){
-          const center=Math.floor(pos)+0.5,back=center-pos;
-          const seg=Math.min(step,Math.abs(back));
-          if(horiz)e.x+=Math.sign(back)*seg;else e.y+=Math.sign(back)*seg;
-          e._moveDir=null;
-          break;
-        }
-      }
-      let dist;
-      if(d[0]>0)dist=(Math.floor(e.x-0.5)+1.5)-e.x;
-      else if(d[0]<0)dist=e.x-(Math.ceil(e.x-0.5)-0.5);
-      else if(d[1]>0)dist=(Math.floor(e.y-0.5)+1.5)-e.y;
-      else dist=e.y-(Math.ceil(e.y-0.5)-0.5);
-      if(dist<1e-9)dist=1;
-      const seg=Math.min(step,dist);
-      e.x+=d[0]*seg;e.y+=d[1]*seg;step-=seg;
-      // 수직 좌표는 칸 중심에 정확히 고정
-      if(d[0]!==0){const c=Math.floor(e.y)+0.5;if(Math.abs(e.y-c)<0.02)e.y=c;}
-      else{const c=Math.floor(e.x)+0.5;if(Math.abs(e.x-c)<0.02)e.x=c;}
+  if(!dir||dt<=0)return;
+  depenetrate(e,grid,balloons);
+  const d=DIRS[dir];
+  let remaining=speed*dt;
+  while(remaining>1e-9){
+    const step=Math.min(remaining,0.03);
+    const moved=tryMove(e,d[0]*step,d[1]*step,grid,balloons);
+    remaining-=step;
+    if(moved<step-1e-6){
+      const assisted=cornerAssist(e,dir,step-moved,grid,balloons);
+      if(!assisted&&moved<1e-6)break;
     }
   }
-  e.x=clamp(e.x,0.5,W-0.5);e.y=clamp(e.y,0.5,H-0.5);
+  e.x=clamp(e.x,HIT_R,W-HIT_R);e.y=clamp(e.y,HIT_R,H-HIT_R);
   if(e.passId!=null){
     const b=balloons.find(b=>b.id===e.passId);
     if(!b||balloonExited(e.x,e.y,b))e.passId=null;
@@ -348,7 +319,10 @@ function moveEntity(e,dir,dt,grid,balloons,speed){
 }
 function speedOf(p){return 3.1+0.45*p.speedLv;}
 function balloonExited(x,y,b){
-  return Math.floor(x)!==b.gx||Math.floor(y)!==b.gy;
+  // 판정 원이 풍선 칸과 완전히 떨어졌을 때만 빠져나온 것으로 본다(재진입 금지)
+  const nx=clamp(x,b.gx,b.gx+1),ny=clamp(y,b.gy,b.gy+1);
+  const dx=x-nx,dy=y-ny,r=HIT_R-0.001;
+  return dx*dx+dy*dy>=r*r;
 }
 </script>
 <script>
@@ -620,7 +594,7 @@ function hostAcceptPos(slot,d){
   const p=G.players.find(p=>p.slot===slot);
   if(!p||p.state!=='alive')return;
   const now=Date.now(),dt=Math.max(0.016,(now-p.lastPosAt)/1000);p.lastPosAt=now;
-  let nx=clamp(Number(d.x)||p.x,0.31,W-0.31),ny=clamp(Number(d.y)||p.y,0.31,H-0.31);
+  let nx=clamp(Number(d.x)||p.x,HIT_R,W-HIT_R),ny=clamp(Number(d.y)||p.y,HIT_R,H-HIT_R);
   const maxDist=speedOf(p)*dt*1.9+0.35;
   const dist=Math.hypot(nx-p.x,ny-p.y);
   if(dist>maxDist){nx=p.x+(nx-p.x)/dist*maxDist;ny=p.y+(ny-p.y)/dist*maxDist;}
@@ -890,23 +864,13 @@ function botTick(p,dt,now){
   if(p.botPath&&p.botPath.length){
     const t=p.botPath[0],tx=t.x+0.5,ty=t.y+0.5;
     const dx=tx-p.x,dy=ty-p.y;
-    if(Math.abs(dx)<0.015&&Math.abs(dy)<0.015){p.botPath.shift();return;}
-    // 칸 중심에 먼저 맞춰 모서리에 걸리지 않게 이동
-    let dir;
-    if(t.x!==cx&&Math.abs(p.y-(cy+0.5))>0.09&&Math.abs(dx)>0.1){
-      dir=p.y<cy+0.5?'down':'up';
-      const ny=cy+DIRS[dir][1];
-      if(cellBlocked(G.grid,G.balloons,cx,ny,p.passId))dir=dx>0?'right':'left';
-    }else if(t.y!==cy&&Math.abs(p.x-(cx+0.5))>0.09&&Math.abs(dy)>0.1){
-      dir=p.x<cx+0.5?'right':'left';
-      const nx=cx+DIRS[dir][0];
-      if(cellBlocked(G.grid,G.balloons,nx,cy,p.passId))dir=dy>0?'down':'up';
-    }else{
-      dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
-    }
+    if(Math.hypot(dx,dy)<0.12){p.botPath.shift();return;}
+    // 웨이포인트(다음 칸 중심)를 향해 지배 축 방향으로 자유 이동.
+    // 모서리 정렬은 moveEntity의 코너 어시스트가 맡는다.
+    const dir=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
     p.dir=dir;
     moveEntity(p,dir,dt,G.grid,G.balloons,speedOf(p)*(inDanger?1:0.92));
-  }else if(!inDanger&&(Math.abs(p.x-(cx+0.5))>0.02||Math.abs(p.y-(cy+0.5))>0.02)){
+  }else if(!inDanger&&(Math.abs(p.x-(cx+0.5))>0.05||Math.abs(p.y-(cy+0.5))>0.05)){
     const dir=Math.abs(p.x-(cx+0.5))>Math.abs(p.y-(cy+0.5))
       ?(p.x<cx+0.5?'right':'left'):(p.y<cy+0.5?'down':'up');
     p.dir=dir;
