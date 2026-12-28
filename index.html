@@ -522,14 +522,13 @@ let conns=new Map(); // host: conn -> slot
 let hostConn=null;   // guest: conn to host
 let lobby={players:[null,null,null],mapSel:'random',botFill:true};
 let G=null;          // host authoritative / guest view copy
-let inputDir=null,lastPlaceAt=0,placeSeq=0;
+let inputDir=null,lastDir='down',lastPlaceAt=0,placeSeq=0;
 let optimistic=[];   // guest optimistic balloons {id,gx,gy,until}
 let renderPos={};    // slot -> {x,y} smoothed
 let snapVel={};      // slot -> 원격 플레이어 스냅샷 버퍼 (보간용)
 let localHist=[];    // 게스트 내 위치 히스토리 (서버 보정 비교용)
 let netRtt=0;        // 릴레이 왕복 지연 추정(ms)
 let localMe=null;    // guest local player sim {x,y,passId}
-let corrPend={x:0,y:0},corrAt=0; // 내 캐릭터 위치 보정 잔량 (한 번에 튀지 않게 나눠 적용)
 let posSeq=0,lastAckChecked=0;const sentPosHist=new Map(); // 보낸 위치 seq->좌표 (서버 ack와 정확히 비교)
 let lastMoveVec=null,lastMoveAt=0; // 마지막 이동 방향 (멈춘 뒤 뒤쪽 보정 방지용)
 let joinTimer=null,hostTickTimer=null,guestSendTimer=null;
@@ -993,7 +992,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229c';
+const APP_V='20261229d';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1964,23 +1963,18 @@ function broadcastState(force){
 function hostAcceptPos(slot,d){
   const p=G.players.find(p=>p.slot===slot);
   if(!p||p.state!=='alive')return;
-  // 브로커 4곳 동시 전송이라 옛 위치 메시지가 새 메시지보다 늦게 도착할 수 있다.
-  // seq가 뒤처진 위치는 버려야 게스트 캐릭터가 뒤로 점프하지 않는다.
+  // 위치는 게스트 본인 폰이 기준이다. 호스트는 되돌리거나 자르지 않고,
+  // 중복/역순 샘플 폐기와 명백한 이상(맵 밖, 벽 속)만 막는다.
   if(d.seq!=null){
     if(p._lastPosSeq!=null&&d.seq<=p._lastPosSeq)return;
     p._lastPosSeq=d.seq;p._ackSeq=d.seq;
   }
-  const now=Date.now(),dt=Math.min(0.5,Math.max(0.016,(now-p.lastPosAt)/1000));p.lastPosAt=now;
-  let nx=clamp(Number(d.x)||p.x,HIT_R,W-HIT_R),ny=clamp(Number(d.y)||p.y,HIT_R,H-HIT_R);
-  const maxDist=speedOf(p)*dt*1.45+0.18;
-  const dist=Math.hypot(nx-p.x,ny-p.y);
-  if(dist>maxDist){nx=p.x+(nx-p.x)/dist*maxDist;ny=p.y+(ny-p.y)/dist*maxDist;}
-  if(circleBlocked(G.grid,G.balloons,nx,ny,p.passId)){
-    if(!circleBlocked(G.grid,G.balloons,nx,p.y,p.passId))p.x=nx;
-    else if(!circleBlocked(G.grid,G.balloons,p.x,ny,p.passId))p.y=ny;
-  }else{p.x=nx;p.y=ny;}
+  const nx=clamp(Number(d.x),HIT_R,W-HIT_R),ny=clamp(Number(d.y),HIT_R,H-HIT_R);
+  if(!isFinite(nx)||!isFinite(ny))return;
+  if(circleBlocked(G.grid,G.balloons,nx,ny,p.passId))return; // 벽 속 위치는 받지 않음 (다음 샘플에서 회복)
+  p.x=nx;p.y=ny;p.lastPosAt=Date.now();
   if(DIRS[d.dir])p.dir=d.dir;
-  updateSnap(slot,p.x,p.y,d.ts);
+  updateSnap(slot,p.x,p.y,d.ts,p.dir,d.seq);
   if(p.passId!=null){const b=G.balloons.find(b=>b.id===p.passId);if(!b||balloonExited(p.x,p.y,b))p.passId=null;}
 }
 function hostPlace(slot,gx,gy){
@@ -2003,7 +1997,7 @@ function hostTick(dt,nowMs){
   const now=Date.now();
   // 내 캐릭터(호스트) 이동
   const me=G.players.find(p=>p.slot===mySlot);
-  if(me&&me.state==='alive'&&inputDir&&G.winner==null){me.dir=inputDir;moveEntity(me,inputDir,dt,G.grid,G.balloons,speedOf(me));}
+  if(me&&me.state==='alive'&&G.winner==null){me.dir=inputDir||lastDir;if(inputDir)moveEntity(me,inputDir,dt,G.grid,G.balloons,speedOf(me));}
   // 봇
   for(const p of G.players)if(p.isBot&&p.state==='alive'&&G.winner==null)botTick(p,dt,now);
   // 풍선 폭발: 시간이 된 풍선이 터지고, 물줄기에 닿은 풍선은 지연 없이 같은 순간 연쇄로 터진다
@@ -2318,34 +2312,35 @@ function guestSnapshotPrev(){
   };
 }
 let lastStateN=0,lastPosSentAt=0;
-function updateSnap(slot,x,y,ts){
-  // 원격 플레이어 스냅샷 버퍼: 송신 시각(ts) 축에 위치를 쌓아 두고
-  // 일정 지연 뒤의 시점을 보간해 그린다. 도착 간격이 흔들려도(jitter)
-  // 겉보기 속도가 출렁이지 않고, 방향 전환/정지 때 튀지 않는다.
-  const arrival=Date.now();
-  if(!(ts>0)||Math.abs(arrival-ts)>60000)ts=arrival-(netRtt?netRtt/2:60);
+/* 원격 플레이어 위치 버퍼 (클라이언트 권위 위치 + 고정 지연 보간).
+   각 플레이어 위치는 본인 폰이 기준이다. 받는 쪽은 위치+방향+seq 샘플을
+   버퍼에 쌓고, 고정 지연(INTERP_MS) 뒤 시점을 선형 보간해 그린다.
+   샘플의 로컬 타임라인(lt)은 송신 간격(st 차이)으로만 전진하므로
+   기기 시계 차이와 도착 jitter가 표시 속도를 흔들지 않는다.
+   중복/역순 도착(브로커 4곳 동시 전송)은 seq로 버린다. */
+const INTERP_MS=150;
+function updateSnap(slot,x,y,ts,dir,seq){
+  const arrival=performance.now();
   let sn=snapVel[slot];
-  if(!sn||!sn.buf){
-    sn=snapVel[slot]={buf:[],skewMin:arrival-ts,jitterHi:40,delay:70,lastArrival:arrival};
+  if(!sn||!sn.buf){sn=snapVel[slot]={buf:[],lastSeq:-1,lastSt:0};}
+  if(seq!=null){
+    if(seq<=sn.lastSeq)return; // 중복/역순 샘플 폐기
+    sn.lastSeq=seq;
   }
-  const sample=arrival-ts; // 시계 차이 + 편도 지연
-  // 최소 지연 추정: 빠르게 내려가되 한 번에 크게 뛰지 않게, 올라갈 땐 천천히
-  // skewMin이 출렁이면 그릴 시점이 앞뒤로 흔들려 상대가 쉭쉭 간다.
-  // 내려갈 때도, 올라갈 때도 아주 천천히만 움직여 시계 추정을 안정시킨다.
-  if(sample<sn.skewMin)sn.skewMin+=Math.max(sample-sn.skewMin,-4);
-  else sn.skewMin+=Math.min((sample-sn.skewMin)*0.0004,0.04);
-  const excess=Math.max(0,sample-sn.skewMin); // 최소 지연 대비 초과분 = jitter 크기
-  sn.jitterHi=Math.max(excess,sn.jitterHi*0.985);
-  sn.lastArrival=arrival;
   const buf=sn.buf,last=buf[buf.length-1];
-  if(last){
-    if(ts<last.ht-4)return; // 늦게 도착한 옛 스냅샷 무시
-    const jump=Math.hypot(x-last.x,y-last.y);
-    if(ts-last.ht>700||jump>2.5){buf.length=0;sn.jitterHi=40;} // 재접속/순간이동: 버퍼 리셋
-    else if(ts<=last.ht){last.x=x;last.y=y;last.ht=ts;return;}
+  let lt;
+  if(!last){
+    lt=arrival;
+  }else{
+    const gap=(ts>0&&sn.lastSt>0)?Math.min(Math.max(ts-sn.lastSt,0),120):33;
+    lt=last.lt+gap;
+    // 오래 끊겼다 재개됐거나 타임라인이 현실과 크게 어긋나면 다시 맞춘다.
+    // 표시 위치는 dispPos의 속도 상한이 부드럽게 따라잡으므로 순간이동하지 않는다.
+    if(lt<arrival-700||lt>arrival+250)lt=arrival;
   }
-  buf.push({x,y,ht:ts});
-  while(buf.length>2&&ts-buf[0].ht>1500)buf.shift();
+  if(ts>0)sn.lastSt=ts;
+  buf.push({x,y,lt,dir:DIRS[dir]?dir:(last?last.dir:'down')});
+  while(buf.length>2&&buf[0].lt<arrival-1200)buf.shift();
 }
 function sendGuestPos(force){
   if(isHost||!hostConn||!localMe||!G||G.phase!=='game')return;
@@ -2357,13 +2352,13 @@ function sendGuestPos(force){
   sentPosHist.set(seq,{x:localMe.x,y:localMe.y,t:now});
   if(sentPosHist.size>240){for(const k of sentPosHist.keys()){if(k<seq-180)sentPosHist.delete(k);}}
   try{hostConn.send({t:'pos',seq,ts:now,x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),
-    dir:inputDir||(me?me.dir:'down')},0);}catch(e){}
+    dir:inputDir||lastDir},0);}catch(e){}
 }
 function guestStart(d){
   G=deserialize(d.state);
-  optimistic=[];renderPos={};snapVel={};localHist=[];lastStateN=0;sentPosHist.clear();lastAckChecked=0;corrPend={x:0,y:0};
+  optimistic=[];renderPos={};snapVel={};localHist=[];lastStateN=0;sentPosHist.clear();lastAckChecked=0;
   guestSnapshotPrev();
-  for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,d.state.ts);}
+  for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,d.state.ts,p.dir,null);}
   const me=G.players.find(p=>p.slot===mySlot);
   localMe=me?{x:me.x,y:me.y,passId:null}:null;
   $('result').classList.remove('on');
@@ -2378,28 +2373,6 @@ function guestMove(dt){
     me.dir=inputDir;
     if(DIRS[inputDir]){lastMoveVec=DIRS[inputDir];lastMoveAt=Date.now();}
     moveEntity(localMe,inputDir,dt,G.grid,viewBalloons(),speedOf(me));
-  }
-  // 위치 보정은 낮은 속도 상한+감쇠로 나눠 적용해 갑자기 튀거나 꿀렁이지 않게 한다
-  if(localMe&&me&&me.state==='alive'){
-    // 보정이 진행 방향의 반대 성분을 포함하면 그 성분은 버린다.
-    // 이미 지나간 위치로 뒤로 끌려가는 움직임은 절대 만들지 않는다.
-    if(inputDir&&DIRS[inputDir]){
-      const[ivx,ivy]=DIRS[inputDir];
-      const par=corrPend.x*ivx+corrPend.y*ivy;
-      if(par<0){corrPend.x-=par*ivx;corrPend.y-=par*ivy;}
-    }
-    const mag=Math.hypot(corrPend.x,corrPend.y);
-    if(mag>0.002){
-      // 일정 속도로 끌다가 갑자기 멈추면 꿀렁거린다. 남은 양에 비례해
-      // 서서히 줄어드는 속도로 적용해 시작과 끝이 모두 부드럽게 한다.
-      const step=Math.min(mag,0.45*dt,mag*(1-Math.exp(-2.5*dt))+0.12*dt),ux=corrPend.x/mag,uy=corrPend.y/mag;
-      const nx=localMe.x+ux*step,ny=localMe.y+uy*step;
-      if(!circleBlocked(G.grid,viewBalloons(),nx,ny,localMe.passId)){localMe.x=nx;localMe.y=ny;}
-      else if(!circleBlocked(G.grid,viewBalloons(),nx,localMe.y,localMe.passId))localMe.x=nx;
-      else if(!circleBlocked(G.grid,viewBalloons(),localMe.x,ny,localMe.passId))localMe.y=ny;
-      else corrPend={x:0,y:0};
-      if(corrPend.x||corrPend.y){corrPend.x-=ux*step;corrPend.y-=uy*step;}
-    }
   }
   if(localMe){
     localHist.push({t:Date.now(),x:localMe.x,y:localMe.y});
@@ -2420,7 +2393,7 @@ function applyLightState(s){
   const bySlot=new Map(G.players.map(p=>[p.slot,p]));
   for(const a of s.p){
     const p=bySlot.get(a[0]);if(!p)continue;
-    updateSnap(p.slot,a[1],a[2],s.ts);
+    updateSnap(p.slot,a[1],a[2],s.ts,a[3],s.n);
     p.x=a[1];p.y=a[2];p.dir=a[3];p.state=a[4];
     p.balloons=a[5];p.range=a[6];p.speedLv=a[7];p.offline=!!a[8];p.bubbleLeft=a[9];p.ackSeq=a[10]||0;
     if(p.state==='bubble')p._bubbleDeadline=perf+a[9];
@@ -2436,7 +2409,11 @@ function applyLightState(s){
 }
 function guestState(d){
   const s=d.state;
-  if(!G||!G.players||!G.players.length){guestStart(d);return;}
+  if(!G||!G.players||!G.players.length){
+    // 가벼운 상태가 시작 메시지보다 먼저 도착한 경우(브로커 경합): 시작을 기다린다
+    if(Array.isArray(s.p))return;
+    guestStart(d);return;
+  }
   const prev=guestPrev;
   const prevOptimistic=optimistic.slice();
   if(Array.isArray(s.p)){
@@ -2444,7 +2421,7 @@ function guestState(d){
   }else{
     const prevBlasts=G.blasts||[];
     G=deserialize(s);
-    for(const p of G.players)updateSnap(p.slot,p.x,p.y,s.ts);
+    for(const p of G.players)updateSnap(p.slot,p.x,p.y,s.ts,p.dir,null);
     for(const p of G.players)if(p.state==='bubble')p._bubbleDeadline=performance.now()+(p.bubbleLeft||0);
     for(const bl of G.blasts){
       const pv=prevBlasts.find(o=>o.gx===bl.gx&&o.gy===bl.gy);
@@ -2477,44 +2454,10 @@ function guestState(d){
   }
   optimistic=optimistic.filter(o=>!G.balloons.some(b=>b.owner===mySlot&&b.gx===o.gx&&b.gy===o.gy)&&Date.now()<o.until);
   const me=G.players.find(p=>p.slot===mySlot);
-  if(me&&localMe){
-    if(me.state!=='alive'){localMe.x=me.x;localMe.y=me.y;localHist=[];corrPend={x:0,y:0};}
-    else if(Math.hypot(me.x-localMe.x,me.y-localMe.y)>2.5){localMe.x=me.x;localMe.y=me.y;localHist=[];corrPend={x:0,y:0};}
-    else{
-      // 서버가 마지막으로 처리한 내 위치 메시지(seq)를 ack로 알려준다.
-      // 그 seq를 보낼 때의 내 좌표와 서버 좌표를 정확히 비교하므로,
-      // 지연 때문에 생기는 겉보기 오차를 실제 오차로 착각해 끌어당기지 않는다.
-      const ack=me.ackSeq||0;
-      if(ack>lastAckChecked){
-        lastAckChecked=ack;
-        const hist=sentPosHist.get(ack);
-        for(const k of [...sentPosHist.keys()])if(k<=ack)sentPosHist.delete(k);
-        if(hist){
-          let dx=me.x-hist.x,dy=me.y-hist.y;
-          // 최근 이동 방향(입력 우선, 없으면 히스토리 궤적) 반대 성분은 제거한다.
-          // 호스트의 낡은 위치가 뒤에 있어도 그쪽으로 다시 가져가지 않는다.
-          let mvx=0,mvy=0;
-          if(inputDir&&DIRS[inputDir]){mvx=DIRS[inputDir][0];mvy=DIRS[inputDir][1];}
-          else if(lastMoveVec&&Date.now()-lastMoveAt<3000){
-            // 다 움직이고 멈춘 직후에도 마지막 이동 방향 뒤쪽으로는 가져가지 않는다
-            mvx=lastMoveVec[0];mvy=lastMoveVec[1];
-          }
-          if(mvx||mvy){
-            const par=dx*mvx+dy*mvy;
-            if(par<0){dx-=par*mvx;dy-=par*mvy;}
-          }
-          const dist=Math.hypot(dx,dy);
-          // 로컬 예측을 신뢰한다: 오차가 클 때만, 그것도 일부만 부드럽게 보정.
-          // 멈춰 있을 때의 뒤쪽 오차도 위에서 제거되므로 다 움직인 뒤
-          // 뒤로 다시 가져지는 현상이 생기지 않는다.
-          if(dist>0.55&&Date.now()-corrAt>700){
-            corrAt=Date.now();
-            const shift=Math.min(dist*0.7,0.35);
-            corrPend={x:dx/dist*shift,y:dy/dist*shift};
-          }
-        }
-      }
-    }
+  if(me&&localMe&&me.state!=='alive'){
+    // 버블/탈락 상태만 호스트 기준으로 맞추고, 위치는 내 폰 기준을 유지한다.
+    // 호스트의 낡은 위치로 끌어당기는 보정은 하지 않는다.
+    localHist=[];
   }
   updateHud();
   if(G.winner!=null)showResult();
@@ -3480,13 +3423,7 @@ function drawChar(p,x,y,now){
   const phase=now/95+p.slot*2.1;
   const swing=moving?Math.sin(phase):0;
   const bob=moving?Math.abs(Math.cos(phase))*s*0.055:Math.sin(now/600+p.slot)*s*0.012;
-  let dir=p._dispDir||p.dir||'down';
-  // 얼굴 방향 필터: 새 방향이 70ms 이상 유지될 때만 얼굴을 바꾼다 (앞뒤 돌아보기 방지)
-  if(p._faceDir&&dir!==p._faceDir){
-    if(p._faceCand!==dir){p._faceCand=dir;p._faceCandSince=now;}
-    if(now-p._faceCandSince>=70){p._faceDir=dir;p._faceCand=null;}
-    else dir=p._faceDir;
-  }else{p._faceDir=dir;p._faceCand=null;}
+  const dir=p._dispDir||p.dir||'down'; // 얼굴 방향은 입력 방향 그대로 (추정/필터 없음)
   const look=dir==='left'?-1:dir==='right'?1:0;
   const back=dir==='up';
   ctx.save();
@@ -3987,80 +3924,43 @@ function dispPos(p,dt){
   let r=renderPos[p.slot];
   if(!r){r=renderPos[p.slot]={x:p.x,y:p.y};}
   const sn=snapVel[p.slot];
-  if(!sn||!sn.buf||!sn.buf.length){r.x=p.x;r.y=p.y;p._dispDir=null;return r;}
+  if(!sn||!sn.buf||!sn.buf.length){r.x=p.x;r.y=p.y;p._dispDir=p.dir||'down';return r;}
   const buf=sn.buf;
-  // 보간 지연: jitter가 클수록 조금 더 뒤를 그려 끊김을 흡수한다.
-  // 지연값 자체는 천천히 바꿔 표시 위치가 점프하지 않게 한다.
-  const wantDelay=Math.min(120,Math.max(45,20+sn.jitterHi*0.5));
-  const maxStep=(dt||0.016)*35; // ms/초 단위 변화 상한
-  sn.delay+=Math.max(-maxStep,Math.min(maxStep,wantDelay-sn.delay));
-  const rt=Date.now()-sn.skewMin-sn.delay; // 그릴 시점 (송신자 시계 기준)
-  let tx,ty,vx=0,vy=0;
+  const rt=performance.now()-INTERP_MS; // 그릴 시점: 고정 지연 뒤
+  let tx,ty,dir=buf[buf.length-1].dir;
   const first=buf[0],last=buf[buf.length-1];
-  if(rt<=first.ht||buf.length===1){
-    tx=first.x;ty=first.y;
-    if(buf.length>1){const d=(buf[1].ht-first.ht)/1000;if(d>0.005){vx=(buf[1].x-first.x)/d;vy=(buf[1].y-first.y)/d;}}
-  }else if(rt>=last.ht){
-    // 최신 스냅샷보다 앞: 짧게만, 감쇠시켜 외삽한다 (정지/방향전환 때 과하게 튀지 않게)
+  if(rt<=first.lt||buf.length===1){
+    tx=first.x;ty=first.y;dir=first.dir;
+  }else if(rt>=last.lt){
+    // 최신 샘플보다 앞: 마지막 속도로 감쇠 외삽한다 (급정지/과속 방지).
     tx=last.x;ty=last.y;
-    const prev=buf[buf.length-2],d=(last.ht-prev.ht)/1000;
-    if(d>0.005){
-      vx=(last.x-prev.x)/d;vy=(last.y-prev.y)/d;
-      const sp=Math.hypot(vx,vy);
-      if(sp>5.5){vx*=5.5/sp;vy*=5.5/sp;}
-      const age=Math.min((rt-last.ht)/1000,0.3);
-      const eff=0.065*(1-Math.exp(-age/0.065)); // 감쇠 외삽: 최대 약 0.2칸
+    const prev=buf[buf.length-2],span=(last.lt-prev.lt)/1000;
+    if(span>0.005){
+      let vx=(last.x-prev.x)/span,vy=(last.y-prev.y)/span;
+      const sp=Math.hypot(vx,vy),cap=speedOf(p);
+      if(sp>cap){vx*=cap/sp;vy*=cap/sp;}
+      const age=Math.min((rt-last.lt)/1000,0.35);
+      const eff=0.12*(1-Math.exp(-age/0.12)); // 감쇠 외삽: 멈춤 구간에도 서서히 감속
       tx+=vx*eff;ty+=vy*eff;
-      const fade=Math.exp(-age/0.09);vx*=fade;vy*=fade;
     }
   }else{
-    // 구간 보간: Catmull-Rom으로 속도 변화를 부드럽게, 구간 밖 오버슈트는 클램프
     let i=buf.length-2;
-    while(i>0&&buf[i].ht>rt)i--;
-    const p1=buf[i],p2=buf[i+1];
-    const p0=buf[i-1]||p1,p3=buf[i+2]||p2;
-    const span=Math.max(1,p2.ht-p1.ht),u=(rt-p1.ht)/span;
-    const cr=(a,b,c,d)=>{
-      const u2=u*u,u3=u2*u;
-      return 0.5*((2*b)+(-a+c)*u+(2*a-5*b+4*c-d)*u2+(-a+3*b-3*c+d)*u3);
-    };
-    tx=cr(p0.x,p1.x,p2.x,p3.x);ty=cr(p0.y,p1.y,p2.y,p3.y);
-    tx=Math.max(Math.min(p1.x,p2.x)-0.05,Math.min(Math.max(p1.x,p2.x)+0.05,tx));
-    ty=Math.max(Math.min(p1.y,p2.y)-0.05,Math.min(Math.max(p1.y,p2.y)+0.05,ty));
-    const d=span/1000;vx=(p2.x-p1.x)/d;vy=(p2.y-p1.y)/d;
+    while(i>0&&buf[i].lt>rt)i--;
+    const a=buf[i],b=buf[i+1];
+    const u=(rt-a.lt)/Math.max(1,b.lt-a.lt);
+    tx=a.x+(b.x-a.x)*u;ty=a.y+(b.y-a.y)*u;
+    dir=u<0.5?a.dir:b.dir; // 얼굴 방향은 전송된 입력 방향만 쓴다
   }
-  // 표시 방향: 히스테리시스를 넣어 미세한 역방향 움직임에 얼굴이 뒤집히지 않게 한다.
-  // 축이 확실히 우세할 때만 후보가 되고, 반대 방향 전환은 더 오래/강하게 유지될 때만 바뀐다.
-  const nowMs=Date.now();
-  if(!sn.faceDir){sn.faceDir=p.dir||'down';sn.faceSince=nowMs;}
-  let cand=null;
-  if(Math.hypot(vx,vy)>0.9){
-    if(Math.abs(vx)>Math.abs(vy)*1.25)cand=vx>0?'right':'left';
-    else if(Math.abs(vy)>Math.abs(vx)*1.25)cand=vy>0?'down':'up';
-  }
-  if(cand&&cand!==sn.faceDir){
-    const opp=(sn.faceDir==='left'&&cand==='right')||(sn.faceDir==='right'&&cand==='left')||
-              (sn.faceDir==='up'&&cand==='down')||(sn.faceDir==='down'&&cand==='up');
-    const comp=(cand==='left'||cand==='right')?Math.abs(vx):Math.abs(vy);
-    const hold=opp?230:130,need=opp?1.6:1.1;
-    if(nowMs-sn.faceSince>hold&&comp>need){sn.faceDir=cand;sn.faceSince=nowMs;}
-  }
-  p._dispDir=p.state==='alive'?sn.faceDir:null;
-  // 표시 위치: 목표 속도를 따라가되(피드포워드) 오차 보정 속도에 상한을 둬
-  // 큰 오차도 일정 시간에 걸쳐 부드럽게 따라잡는다 (갑자기 쉭 가는 움직임 방지).
+  p._dispDir=p.state==='alive'?dir:null;
+  // 표시 속도 상한: 목표가 어디로 뛰든 한 프레임에 이 이상 움직이지 않는다.
+  // 순간이동이 구조적으로 불가능하고, 큰 오차는 일정 속도로 따라잡는다.
   const dx=tx-r.x,dy=ty-r.y,dist=Math.hypot(dx,dy);
-  if(dist>2.5){r.x=tx;r.y=ty;} // 순간이동/재접속만 즉시 반영
-  else{
-    const step=dt||0.016;
-    let mvx=vx+dx*5.5,mvy=vy+dy*5.5;
-    const cap=speedOf(p)*1.1+0.18,sp=Math.hypot(mvx,mvy);
-    if(sp>cap){mvx*=cap/sp;mvy*=cap/sp;}
-    // 목표를 지나쳐 오버슈트하지 않게: 이번 프레임 이동이 남은 거리+목표 이동을 넘지 않게
-    r.x+=mvx*step;r.y+=mvy*step;
-    if(Math.hypot(tx-r.x,ty-r.y)>dist+Math.hypot(vx,vy)*step+0.02){r.x=tx;r.y=ty;}
-  }
+  const maxStep=(speedOf(p)*1.35+0.25)*(dt||0.016);
+  if(dist<=maxStep){r.x=tx;r.y=ty;}
+  else{r.x+=dx/dist*maxStep;r.y+=dy/dist*maxStep;}
   return r;
 }
+
 requestAnimationFrame(draw);
 
 /* ================= 조작 ================= */
@@ -4083,6 +3983,7 @@ function dpadDir(e){
 function setInput(dir){
   const changed=inputDir!==dir;
   inputDir=dir;
+  if(dir)lastDir=dir;
   if(changed&&!isHost)sendGuestPos(true); // 방향 전환은 바로 전송
   for(const a of dpad.querySelectorAll('.arm'))a.classList.toggle('on',a.dataset.dir===dir);
 }
@@ -4120,9 +4021,9 @@ function pressBomb(){
     sfxPlace(mySlot);
     if(localMe)localMe.passId=id;
     sendGuestPos(true);
-    try{hostConn.send({t:'place',gx,gy,seq:placeSeq,
+    try{hostConn.send({t:'place',gx,gy,seq:++posSeq,ts:Date.now(),
       x:localMe?+localMe.x.toFixed(3):gx+0.5,y:localMe?+localMe.y.toFixed(3):gy+0.5,
-      dir:inputDir});}catch(e){}
+      dir:inputDir||lastDir});}catch(e){}
   }
 }
 $('bombBtn').addEventListener('pointerdown',e=>{e.preventDefault();pressBomb();});
@@ -4175,7 +4076,7 @@ window.__ppongTest={
     relayConnected:relayConnectedCount(),relayClients:relayClients.length,guestSettled:guestJoin?guestJoin.settled:null,outbox:guestOutbox.length,clients:relayClients.map(c=>({connected:c.connected,dead:c.dead,ws:c.ws?c.ws.readyState:null,dbg:c._dbg})),activeConnected:guestJoin&&guestJoin.activeClient?guestJoin.activeClient.connected:null,
     soundOn,audioState:audioCtx?audioCtx.state:null,sfxCount,netRtt:Math.round(netRtt),
     positions:G?G.players.map(p=>({slot:p.slot,x:+p.x.toFixed(3),y:+p.y.toFixed(3),state:p.state})):null,
-    disp:G?G.players.map(p=>({slot:p.slot,x:renderPos[p.slot]?+renderPos[p.slot].x.toFixed(3):null,y:renderPos[p.slot]?+renderPos[p.slot].y.toFixed(3):null,face:p._faceDir||p._dispDir||p.dir})):null,
+    disp:G?G.players.map(p=>({slot:p.slot,x:renderPos[p.slot]?+renderPos[p.slot].x.toFixed(3):null,y:renderPos[p.slot]?+renderPos[p.slot].y.toFixed(3):null,face:p._dispDir||p.dir})):null,
     localMe:localMe?{x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3)}:null,
     wakeLock:!!wakeLockObj,netBusy,errors:window.__errors||[],relayGen,guestJoin:guestJoin?{settled:guestJoin.settled,presenceSeen:guestJoin.presenceSeen,code:guestJoin.code}:null}),
   closeRelaySockets:()=>{for(const c of relayClients){try{if(c.ws)c.ws.close();}catch(e){}}},
