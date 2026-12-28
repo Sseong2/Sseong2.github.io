@@ -525,10 +525,11 @@ let G=null;          // host authoritative / guest view copy
 let inputDir=null,lastPlaceAt=0,placeSeq=0;
 let optimistic=[];   // guest optimistic balloons {id,gx,gy,until}
 let renderPos={};    // slot -> {x,y} smoothed
-let snapVel={};      // slot -> {x,y,at,vx,vy} 원격 플레이어 속도 추정 (외삽용)
+let snapVel={};      // slot -> 원격 플레이어 스냅샷 버퍼 (보간용)
 let localHist=[];    // 게스트 내 위치 히스토리 (서버 보정 비교용)
 let netRtt=0;        // 릴레이 왕복 지연 추정(ms)
 let localMe=null;    // guest local player sim {x,y,passId}
+let corrPend={x:0,y:0},corrAt=0; // 내 캐릭터 위치 보정 잔량 (한 번에 튀지 않게 나눠 적용)
 let joinTimer=null,hostTickTimer=null,guestSendTimer=null;
 let intentionalLeave=false,sessionRole=null,lastHostMsgAt=0,guestOutbox=[];
 const $=id=>document.getElementById(id);
@@ -1915,7 +1916,7 @@ function startGame(){
   publishPresence();saveHostSession();updateHostNetStatus();
 }
 function serialize(){
-  return{phase:G.phase,themeIdx:G.themeIdx,grid:G.grid.join(''),
+  return{ts:Date.now(),phase:G.phase,themeIdx:G.themeIdx,grid:G.grid.join(''),
     items:G.items,winner:G.winner,
     players:G.players.map(p=>({slot:p.slot,name:p.name,char:p.char,isBot:p.isBot,color:playerColor(p),
       x:+p.x.toFixed(3),y:+p.y.toFixed(3),dir:p.dir,state:p.state,
@@ -1933,7 +1934,7 @@ function serializeLight(){
   const now=Date.now();
   const gridKey=G.grid.join(''),itemsKey=JSON.stringify(G.items);
   const changed=gridKey!==lastSentGridKey||itemsKey!==lastSentItemsKey;
-  const s={n:++stateSeq,w:G.winner,
+  const s={n:++stateSeq,ts:now,w:G.winner,
     p:G.players.map(p=>[p.slot,+p.x.toFixed(3),+p.y.toFixed(3),p.dir,p.state,
       p.balloons,p.range,p.speedLv,p.offline?1:0,
       p.state==='bubble'?Math.max(0,p.bubbleUntil-now):0]),
@@ -1969,7 +1970,7 @@ function hostAcceptPos(slot,d){
     else if(!circleBlocked(G.grid,G.balloons,p.x,ny,p.passId))p.y=ny;
   }else{p.x=nx;p.y=ny;}
   if(DIRS[d.dir])p.dir=d.dir;
-  updateSnap(slot,p.x,p.y,performance.now());
+  updateSnap(slot,p.x,p.y,d.ts);
   if(p.passId!=null){const b=G.balloons.find(b=>b.id===p.passId);if(!b||balloonExited(p.x,p.y,b))p.passId=null;}
 }
 function hostPlace(slot,gx,gy){
@@ -2307,21 +2308,32 @@ function guestSnapshotPrev(){
   };
 }
 let lastStateN=0,lastPosSentAt=0;
-function updateSnap(slot,x,y,perf){
-  // 원격 플레이어 속도 추정: 스냅샷 사이 이동으로 속도를 구해 외삽에 쓴다
-  const sn=snapVel[slot];
-  if(!sn){snapVel[slot]={x,y,at:perf,vx:0,vy:0,hist:[{x,y,at:perf}]};return;}
-  // 약 90ms 전 위치와 비교해 속도를 구하면 도착 간격 흔들림에 덜 민감하다
-  sn.hist.push({x,y,at:perf});
-  while(sn.hist.length>2&&perf-sn.hist[0].at>160)sn.hist.shift();
-  const old=sn.hist[0],dt=(perf-old.at)/1000;
-  if(dt>0.04&&dt<0.5){
-    let vx=(x-old.x)/dt,vy=(y-old.y)/dt;
-    const sp=Math.hypot(vx,vy);
-    if(sp>5.5){vx*=5.5/sp;vy*=5.5/sp;}
-    sn.vx=sn.vx*0.5+vx*0.5;sn.vy=sn.vy*0.5+vy*0.5;
-  }else if(dt>=0.5){sn.vx=0;sn.vy=0;sn.hist=[{x,y,at:perf}];}
-  sn.x=x;sn.y=y;sn.at=perf;
+function updateSnap(slot,x,y,ts){
+  // 원격 플레이어 스냅샷 버퍼: 송신 시각(ts) 축에 위치를 쌓아 두고
+  // 일정 지연 뒤의 시점을 보간해 그린다. 도착 간격이 흔들려도(jitter)
+  // 겉보기 속도가 출렁이지 않고, 방향 전환/정지 때 튀지 않는다.
+  const arrival=Date.now();
+  if(!(ts>0)||Math.abs(arrival-ts)>60000)ts=arrival-(netRtt?netRtt/2:60);
+  let sn=snapVel[slot];
+  if(!sn||!sn.buf){
+    sn=snapVel[slot]={buf:[],skewMin:arrival-ts,jitterHi:40,delay:70,lastArrival:arrival};
+  }
+  const sample=arrival-ts; // 시계 차이 + 편도 지연
+  // 최소 지연 추정: 빠르게 내려가되 한 번에 크게 뛰지 않게, 올라갈 땐 천천히
+  if(sample<sn.skewMin)sn.skewMin+=Math.max(sample-sn.skewMin,-12);
+  else sn.skewMin+=Math.min((sample-sn.skewMin)*0.004,1.5);
+  const excess=Math.max(0,sample-sn.skewMin); // 최소 지연 대비 초과분 = jitter 크기
+  sn.jitterHi=Math.max(excess,sn.jitterHi*0.965);
+  sn.lastArrival=arrival;
+  const buf=sn.buf,last=buf[buf.length-1];
+  if(last){
+    if(ts<last.ht-4)return; // 늦게 도착한 옛 스냅샷 무시
+    const jump=Math.hypot(x-last.x,y-last.y);
+    if(ts-last.ht>700||jump>2.5){buf.length=0;sn.jitterHi=40;} // 재접속/순간이동: 버퍼 리셋
+    else if(ts<=last.ht){last.x=x;last.y=y;last.ht=ts;return;}
+  }
+  buf.push({x,y,ht:ts});
+  while(buf.length>2&&ts-buf[0].ht>1500)buf.shift();
 }
 function sendGuestPos(force){
   if(isHost||!hostConn||!localMe||!G||G.phase!=='game')return;
@@ -2329,14 +2341,14 @@ function sendGuestPos(force){
   if(!force&&now-lastPosSentAt<28)return;
   lastPosSentAt=now;
   const me=G.players.find(p=>p.slot===mySlot);
-  try{hostConn.send({t:'pos',x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),
+  try{hostConn.send({t:'pos',ts:now,x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),
     dir:inputDir||(me?me.dir:'down')},0);}catch(e){}
 }
 function guestStart(d){
   G=deserialize(d.state);
   optimistic=[];renderPos={};snapVel={};localHist=[];lastStateN=0;
   guestSnapshotPrev();
-  for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,performance.now());}
+  for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,d.state.ts);}
   const me=G.players.find(p=>p.slot===mySlot);
   localMe=me?{x:me.x,y:me.y,passId:null}:null;
   $('result').classList.remove('on');
@@ -2350,6 +2362,19 @@ function guestMove(dt){
   if(me&&localMe&&me.state==='alive'&&G.winner==null&&inputDir){
     me.dir=inputDir;
     moveEntity(localMe,inputDir,dt,G.grid,viewBalloons(),speedOf(me));
+  }
+  // 위치 보정은 초당 1.4칸 상한으로 나눠 적용해 갑자기 튀지 않게 한다
+  if(localMe&&me&&me.state==='alive'){
+    const mag=Math.hypot(corrPend.x,corrPend.y);
+    if(mag>0.002){
+      const step=Math.min(mag,1.4*dt),ux=corrPend.x/mag,uy=corrPend.y/mag;
+      const nx=localMe.x+ux*step,ny=localMe.y+uy*step;
+      if(!circleBlocked(G.grid,viewBalloons(),nx,ny,localMe.passId)){localMe.x=nx;localMe.y=ny;}
+      else if(!circleBlocked(G.grid,viewBalloons(),nx,localMe.y,localMe.passId))localMe.x=nx;
+      else if(!circleBlocked(G.grid,viewBalloons(),localMe.x,ny,localMe.passId))localMe.y=ny;
+      else corrPend={x:0,y:0};
+      if(corrPend.x||corrPend.y){corrPend.x-=ux*step;corrPend.y-=uy*step;}
+    }
   }
   if(localMe){
     localHist.push({t:Date.now(),x:localMe.x,y:localMe.y});
@@ -2370,7 +2395,7 @@ function applyLightState(s){
   const bySlot=new Map(G.players.map(p=>[p.slot,p]));
   for(const a of s.p){
     const p=bySlot.get(a[0]);if(!p)continue;
-    updateSnap(p.slot,a[1],a[2],perf);
+    updateSnap(p.slot,a[1],a[2],s.ts);
     p.x=a[1];p.y=a[2];p.dir=a[3];p.state=a[4];
     p.balloons=a[5];p.range=a[6];p.speedLv=a[7];p.offline=!!a[8];p.bubbleLeft=a[9];
     if(p.state==='bubble')p._bubbleDeadline=perf+a[9];
@@ -2394,7 +2419,7 @@ function guestState(d){
   }else{
     const prevBlasts=G.blasts||[];
     G=deserialize(s);
-    for(const p of G.players)updateSnap(p.slot,p.x,p.y,performance.now());
+    for(const p of G.players)updateSnap(p.slot,p.x,p.y,s.ts);
     for(const p of G.players)if(p.state==='bubble')p._bubbleDeadline=performance.now()+(p.bubbleLeft||0);
     for(const bl of G.blasts){
       const pv=prevBlasts.find(o=>o.gx===bl.gx&&o.gy===bl.gy);
@@ -2428,8 +2453,8 @@ function guestState(d){
   optimistic=optimistic.filter(o=>!G.balloons.some(b=>b.owner===mySlot&&b.gx===o.gx&&b.gy===o.gy)&&Date.now()<o.until);
   const me=G.players.find(p=>p.slot===mySlot);
   if(me&&localMe){
-    if(me.state!=='alive'){localMe.x=me.x;localMe.y=me.y;localHist=[];}
-    else if(Math.hypot(me.x-localMe.x,me.y-localMe.y)>2.5){localMe.x=me.x;localMe.y=me.y;localHist=[];}
+    if(me.state!=='alive'){localMe.x=me.x;localMe.y=me.y;localHist=[];corrPend={x:0,y:0};}
+    else if(Math.hypot(me.x-localMe.x,me.y-localMe.y)>2.5){localMe.x=me.x;localMe.y=me.y;localHist=[];corrPend={x:0,y:0};}
     else{
       // 서버 위치는 왕복 지연만큼 옛 내 위치다. 그 시점의 내 기록과 비교해
       // 실제로 어긋난 경우에만 부드럽게 당겨온다 (뒤로 끌리는 렉 방지).
@@ -2438,9 +2463,11 @@ function guestState(d){
       for(let i=localHist.length-1;i>=0;i--)if(localHist[i].t<=targetT){hist=localHist[i];break;}
       if(hist){
         const dx=me.x-hist.x,dy=me.y-hist.y,dist=Math.hypot(dx,dy);
-        if(dist>0.55){
-          const shift=Math.min(dist,0.6);
-          localMe.x+=dx/dist*shift;localMe.y+=dy/dist*shift;
+        if(dist>0.35&&Date.now()-corrAt>400){
+          // 한 번에 순간이동시키지 않고, guestMove에서 속도 상한을 두고 나눠 적용한다
+          corrAt=Date.now();
+          const shift=Math.min(dist,0.8);
+          corrPend={x:dx/dist*shift,y:dy/dist*shift};
           localHist=[];
         }
       }
@@ -3410,7 +3437,13 @@ function drawChar(p,x,y,now){
   const phase=now/95+p.slot*2.1;
   const swing=moving?Math.sin(phase):0;
   const bob=moving?Math.abs(Math.cos(phase))*s*0.055:Math.sin(now/600+p.slot)*s*0.012;
-  const dir=p.dir||'down';
+  let dir=p._dispDir||p.dir||'down';
+  // 얼굴 방향 필터: 새 방향이 70ms 이상 유지될 때만 얼굴을 바꾼다 (앞뒤 돌아보기 방지)
+  if(p._faceDir&&dir!==p._faceDir){
+    if(p._faceCand!==dir){p._faceCand=dir;p._faceCandSince=now;}
+    if(now-p._faceCandSince>=70){p._faceDir=dir;p._faceCand=null;}
+    else dir=p._faceDir;
+  }else{p._faceDir=dir;p._faceCand=null;}
   const look=dir==='left'?-1:dir==='right'?1:0;
   const back=dir==='up';
   ctx.save();
@@ -3903,25 +3936,86 @@ function draw(now){
 }
 function dispPos(p,dt){
   if(p.slot===mySlot){
+    p._dispDir=null;
     if(isHost)return{x:p.x,y:p.y};
     if(localMe)return{x:localMe.x,y:localMe.y};
   }
-  if(isHost&&p.isBot)return{x:p.x,y:p.y}; // 방장 화면 봇은 현재 위치 그대로
+  if(isHost&&p.isBot){p._dispDir=null;return{x:p.x,y:p.y};} // 방장 화면 봇은 현재 위치 그대로
   let r=renderPos[p.slot];
   if(!r){r=renderPos[p.slot]={x:p.x,y:p.y};}
-  // 마지막 스냅샷 이후 속도로 외삽한 지점을 목표로 삼아 지연만큼의 뒤처짐을 메운다
-  let tx=p.x,ty=p.y;
   const sn=snapVel[p.slot];
-  if(sn){
-    // 스냅샷이 도착한 시점에도 이미 편도 지연만큼 옛 위치이므로 그만큼 더 외삽한다
-    const age=Math.min(Math.max((performance.now()-sn.at)/1000,0)+(netRtt?netRtt/2000:0.06),0.35);
-    tx+=sn.vx*age;ty+=sn.vy*age;
-    const ox=tx-p.x,oy=ty-p.y,od=Math.hypot(ox,oy);
-    if(od>0.6){tx=p.x+ox/od*0.6;ty=p.y+oy/od*0.6;}
+  if(!sn||!sn.buf||!sn.buf.length){r.x=p.x;r.y=p.y;p._dispDir=null;return r;}
+  const buf=sn.buf;
+  // 보간 지연: jitter가 클수록 조금 더 뒤를 그려 끊김을 흡수한다.
+  // 지연값 자체는 천천히 바꿔 표시 위치가 점프하지 않게 한다.
+  const wantDelay=Math.min(110,Math.max(35,14+sn.jitterHi*0.55));
+  const maxStep=(dt||0.016)*70; // ms/초 단위 변화 상한
+  sn.delay+=Math.max(-maxStep,Math.min(maxStep,wantDelay-sn.delay));
+  const rt=Date.now()-sn.skewMin-sn.delay; // 그릴 시점 (송신자 시계 기준)
+  let tx,ty,vx=0,vy=0;
+  const first=buf[0],last=buf[buf.length-1];
+  if(rt<=first.ht||buf.length===1){
+    tx=first.x;ty=first.y;
+    if(buf.length>1){const d=(buf[1].ht-first.ht)/1000;if(d>0.005){vx=(buf[1].x-first.x)/d;vy=(buf[1].y-first.y)/d;}}
+  }else if(rt>=last.ht){
+    // 최신 스냅샷보다 앞: 짧게만, 감쇠시켜 외삽한다 (정지/방향전환 때 과하게 튀지 않게)
+    tx=last.x;ty=last.y;
+    const prev=buf[buf.length-2],d=(last.ht-prev.ht)/1000;
+    if(d>0.005){
+      vx=(last.x-prev.x)/d;vy=(last.y-prev.y)/d;
+      const sp=Math.hypot(vx,vy);
+      if(sp>5.5){vx*=5.5/sp;vy*=5.5/sp;}
+      const age=Math.min((rt-last.ht)/1000,0.3);
+      const eff=0.065*(1-Math.exp(-age/0.065)); // 감쇠 외삽: 최대 약 0.2칸
+      tx+=vx*eff;ty+=vy*eff;
+      const fade=Math.exp(-age/0.09);vx*=fade;vy*=fade;
+    }
+  }else{
+    // 구간 보간: Catmull-Rom으로 속도 변화를 부드럽게, 구간 밖 오버슈트는 클램프
+    let i=buf.length-2;
+    while(i>0&&buf[i].ht>rt)i--;
+    const p1=buf[i],p2=buf[i+1];
+    const p0=buf[i-1]||p1,p3=buf[i+2]||p2;
+    const span=Math.max(1,p2.ht-p1.ht),u=(rt-p1.ht)/span;
+    const cr=(a,b,c,d)=>{
+      const u2=u*u,u3=u2*u;
+      return 0.5*((2*b)+(-a+c)*u+(2*a-5*b+4*c-d)*u2+(-a+3*b-3*c+d)*u3);
+    };
+    tx=cr(p0.x,p1.x,p2.x,p3.x);ty=cr(p0.y,p1.y,p2.y,p3.y);
+    tx=Math.max(Math.min(p1.x,p2.x)-0.05,Math.min(Math.max(p1.x,p2.x)+0.05,tx));
+    ty=Math.max(Math.min(p1.y,p2.y)-0.05,Math.min(Math.max(p1.y,p2.y)+0.05,ty));
+    const d=span/1000;vx=(p2.x-p1.x)/d;vy=(p2.y-p1.y)/d;
   }
-  const dx=tx-r.x,dy=ty-r.y;
-  if(Math.hypot(dx,dy)>2.5){r.x=tx;r.y=ty;}
-  else{const k=1-Math.exp(-(dt||0.016)*17);r.x+=dx*k;r.y+=dy*k;}
+  // 표시 방향: 히스테리시스를 넣어 미세한 역방향 움직임에 얼굴이 뒤집히지 않게 한다.
+  // 축이 확실히 우세할 때만 후보가 되고, 반대 방향 전환은 더 오래/강하게 유지될 때만 바뀐다.
+  const nowMs=Date.now();
+  if(!sn.faceDir){sn.faceDir=p.dir||'down';sn.faceSince=nowMs;}
+  let cand=null;
+  if(Math.hypot(vx,vy)>0.9){
+    if(Math.abs(vx)>Math.abs(vy)*1.25)cand=vx>0?'right':'left';
+    else if(Math.abs(vy)>Math.abs(vx)*1.25)cand=vy>0?'down':'up';
+  }
+  if(cand&&cand!==sn.faceDir){
+    const opp=(sn.faceDir==='left'&&cand==='right')||(sn.faceDir==='right'&&cand==='left')||
+              (sn.faceDir==='up'&&cand==='down')||(sn.faceDir==='down'&&cand==='up');
+    const comp=(cand==='left'||cand==='right')?Math.abs(vx):Math.abs(vy);
+    const hold=opp?230:130,need=opp?1.6:1.1;
+    if(nowMs-sn.faceSince>hold&&comp>need){sn.faceDir=cand;sn.faceSince=nowMs;}
+  }
+  p._dispDir=p.state==='alive'?sn.faceDir:null;
+  // 표시 위치: 목표 속도를 따라가되(피드포워드) 오차 보정 속도에 상한을 둬
+  // 큰 오차도 일정 시간에 걸쳐 부드럽게 따라잡는다 (갑자기 쉭 가는 움직임 방지).
+  const dx=tx-r.x,dy=ty-r.y,dist=Math.hypot(dx,dy);
+  if(dist>2.5){r.x=tx;r.y=ty;} // 순간이동/재접속만 즉시 반영
+  else{
+    const step=dt||0.016;
+    let mvx=vx+dx*9,mvy=vy+dy*9;
+    const cap=speedOf(p)*1.18+0.25,sp=Math.hypot(mvx,mvy);
+    if(sp>cap){mvx*=cap/sp;mvy*=cap/sp;}
+    // 목표를 지나쳐 오버슈트하지 않게: 이번 프레임 이동이 남은 거리+목표 이동을 넘지 않게
+    r.x+=mvx*step;r.y+=mvy*step;
+    if(Math.hypot(tx-r.x,ty-r.y)>dist+Math.hypot(vx,vy)*step+0.02){r.x=tx;r.y=ty;}
+  }
   return r;
 }
 requestAnimationFrame(draw);
@@ -3932,6 +4026,15 @@ function dpadDir(e){
   const r=dpad.getBoundingClientRect();
   const dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);
   if(Math.hypot(dx,dy)<r.width*0.14)return null;
+  // 대각선 경계에서 방향이 앞뒤로 뒤집히지 않게 현재 방향에 히스테리시스를 준다
+  if(inputDir==='left'||inputDir==='right'){
+    if(Math.abs(dy)>Math.abs(dx)*1.35)return dy>0?'down':'up';
+    return dx>0?'right':'left';
+  }
+  if(inputDir==='up'||inputDir==='down'){
+    if(Math.abs(dx)>Math.abs(dy)*1.35)return dx>0?'right':'left';
+    return dy>0?'down':'up';
+  }
   return Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
 }
 function setInput(dir){
@@ -4029,6 +4132,7 @@ window.__ppongTest={
     relayConnected:relayConnectedCount(),relayClients:relayClients.length,guestSettled:guestJoin?guestJoin.settled:null,outbox:guestOutbox.length,clients:relayClients.map(c=>({connected:c.connected,dead:c.dead,ws:c.ws?c.ws.readyState:null,dbg:c._dbg})),activeConnected:guestJoin&&guestJoin.activeClient?guestJoin.activeClient.connected:null,
     soundOn,audioState:audioCtx?audioCtx.state:null,sfxCount,netRtt:Math.round(netRtt),
     positions:G?G.players.map(p=>({slot:p.slot,x:+p.x.toFixed(3),y:+p.y.toFixed(3),state:p.state})):null,
+    disp:G?G.players.map(p=>({slot:p.slot,x:renderPos[p.slot]?+renderPos[p.slot].x.toFixed(3):null,y:renderPos[p.slot]?+renderPos[p.slot].y.toFixed(3):null,face:p._faceDir||p._dispDir||p.dir})):null,
     localMe:localMe?{x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3)}:null,
     wakeLock:!!wakeLockObj,netBusy,errors:window.__errors||[],relayGen,guestJoin:guestJoin?{settled:guestJoin.settled,presenceSeen:guestJoin.presenceSeen,code:guestJoin.code}:null}),
   closeRelaySockets:()=>{for(const c of relayClients){try{if(c.ws)c.ws.close();}catch(e){}}},
