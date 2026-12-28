@@ -203,7 +203,7 @@ window.__peerFallback=function(){
 
 <div id="netBanner"></div>
 <div id="confirmExit"><div id="confirmBox">
-  <div class="ct">게임에서 나갈까요?</div>
+  <div class="ct" id="confirmTitle">게임에서 나갈까요?</div>
   <div class="cs" id="confirmSub">나가면 이 방으로 다시 들어올 수 없어요.</div>
   <div id="confirmBtns">
     <button class="btn gray" id="confirmCancel">계속하기</button>
@@ -404,6 +404,31 @@ function blastCalc(grid,gx,gy,range){
   }
   return{cells,boxes,arms};
 }
+/* 물줄기 피격 판정: 발바닥(한 변 0.64칸 정사각형)이 물줄기 칸들과 겹치는
+   면적 비율이 22% 이상이면 갇힌다.
+   - 발 중심이 물줄기 칸 안에 있으면 경계에 붙어 있어도 겹침 50% 이상이라 확실히 갇힌다.
+   - 칸 사이 정중앙에 걸쳐 있으면 겹침 50%라 갇힌다.
+   - 옆 칸에 대부분 있고 살짝만 걸치면(겹침 22% 미만) 안전하다.
+   - 대각선 모서리에 중심이 있으면 겹침 25%라 갇힌다. */
+const FOOT_HALF=0.32,BLAST_HIT_RATIO=0.22;
+function blastOverlapRatio(x,y,cells){
+  const x0=x-FOOT_HALF,x1=x+FOOT_HALF,y0=y-FOOT_HALF,y1=y+FOOT_HALF;
+  let area=0;
+  for(const c of cells){
+    const ox=Math.min(x1,c.x+1)-Math.max(x0,c.x);
+    const oy=Math.min(y1,c.y+1)-Math.max(y0,c.y);
+    if(ox>0&&oy>0)area+=ox*oy;
+  }
+  return area/((FOOT_HALF*2)*(FOOT_HALF*2));
+}
+function blastHit(x,y,cells){return blastOverlapRatio(x,y,cells)>=BLAST_HIT_RATIO;}
+function blastCellsFromArms(bl){
+  const cells=[{x:bl.gx,y:bl.gy}];
+  const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+  for(const name in dirs)for(let i=1;i<=(bl.arms[name]||0);i++)
+    cells.push({x:bl.gx+dirs[name][0]*i,y:bl.gy+dirs[name][1]*i});
+  return cells;
+}
 function cellBlocked(grid,balloons,x,y,ignoreId){
   if(x<0||x>=W||y<0||y>=H)return true;
   if(grid[y*W+x]!==0)return true;
@@ -542,6 +567,7 @@ let posSeq=0,lastAckChecked=0;const sentPosHist=new Map(); // 보낸 위치 seq-
 let lastMoveVec=null,lastMoveAt=0; // 마지막 이동 방향 (멈춘 뒤 뒤쪽 보정 방지용)
 let joinTimer=null,hostTickTimer=null,guestSendTimer=null;
 let intentionalLeave=false,sessionRole=null,lastHostMsgAt=0,guestOutbox=[];
+let hostEpoch=1; // 방장 세대: 승계될 때마다 +1, 옛 방장 메시지 무시용
 const $=id=>document.getElementById(id);
 function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2600);}
 function show(id){for(const s of document.querySelectorAll('.screen'))s.classList.toggle('on',s.id===id);if(id==='game'){resizeBoard();requestAnimationFrame(()=>resizeBoard());}if(id==='lobby'||id==='game')requestWakeLock();}
@@ -692,7 +718,7 @@ function saveHostSession(){
   if(!isHost||!roomCode)return;
   try{
     sessionStorage.setItem('ppongHostSession',JSON.stringify({
-      role:'host',code:roomCode,name:myName,lobby,
+      role:'host',code:roomCode,name:myName,lobby,epoch:hostEpoch,
       G:G?serializeFullG():null,ts:Date.now()}));
     sessionStorage.removeItem('ppongGuestSession');
   }catch(e){}
@@ -701,7 +727,7 @@ function saveGuestSession(){
   if(isHost||!roomCode||mySlot<0)return;
   try{
     sessionStorage.setItem('ppongGuestSession',JSON.stringify({
-      role:'guest',code:roomCode,slot:mySlot,name:myName,gid:myGuestId,ts:Date.now()}));
+      role:'guest',code:roomCode,slot:mySlot,name:myName,gid:myGuestId,epoch:hostEpoch,ts:Date.now()}));
     sessionStorage.removeItem('ppongHostSession');
   }catch(e){}
 }
@@ -712,14 +738,14 @@ function serializeFullG(){
   return{phase:G.phase,themeIdx:G.themeIdx,grid:[...G.grid],items:G.items,
     players:G.players.map(p=>({...p,botPath:null,botBlacklist:{}})),
     balloons:G.balloons.map(b=>({...b})),
-    blasts:G.blasts.map(b=>({gx:b.gx,gy:b.gy,cells:b.cells,arms:b.arms,until:b.until})),
-    winner:G.winner,total:G.total,nextBalloonId:G.nextBalloonId,savedAt:Date.now()};
+    blasts:G.blasts.map(b=>({id:b.id,gx:b.gx,gy:b.gy,cells:b.cells,arms:b.arms,until:b.until})),
+    winner:G.winner,total:G.total,nextBalloonId:G.nextBalloonId,nextBlastId:G.nextBlastId||1,savedAt:Date.now()};
 }
 function restoreFullG(s){
   const delta=Math.max(0,Date.now()-(s.savedAt||Date.now()));
   const g={phase:s.phase,themeIdx:s.themeIdx,grid:s.grid,items:s.items||{},
     players:s.players,balloons:s.balloons||[],blasts:(s.blasts||[]).filter(b=>b.until+delta>Date.now()),
-    winner:s.winner,total:s.total,nextBalloonId:s.nextBalloonId||100,hitDone:new Set()};
+    winner:s.winner,total:s.total,nextBalloonId:s.nextBalloonId||100,nextBlastId:s.nextBlastId||100,hitDone:new Set()};
   for(const b of g.balloons)b.explodeAt+=delta;
   for(const b of g.blasts){b.until+=delta;b.hitSlots=new Set();}
   for(const p of g.players){
@@ -942,16 +968,34 @@ $('roomCode').onclick=()=>{
   if(navigator.clipboard)navigator.clipboard.writeText(roomCode).then(()=>toast('방 코드 복사됨: '+roomCode)).catch(()=>toast('방 코드: '+roomCode));
   else toast('방 코드: '+roomCode);
 };
-$('leaveBtn').onclick=()=>leaveAll();
-$('exitBtn').onclick=()=>{
+let confirmAction='leave'; // 'lobby'=전원 대기실 이동(방장 유지), 'leave'=방 완전히 나가기
+function openConfirm(title,sub,btn,action){
   ensureAudio();
-  $('confirmSub').textContent=isHost
-    ?'방장이 나가면 친구들은 대기실로 이동하고, 남은 사람 중 한 명이 새 방장이 돼요.'
-    :'나가면 이 방으로 다시 들어올 수 없어요.';
+  $('confirmTitle').textContent=title;
+  $('confirmSub').textContent=sub;
+  $('confirmLeave').textContent=btn;
+  confirmAction=action;
   $('confirmExit').classList.add('on');
+}
+$('leaveBtn').onclick=()=>{
+  // 대기실에서 방장은 방을 완전히 떠나는 경우에만 확인을 거친다.
+  // 그때만 친구들이 대기실에 남고 한 명이 새 방장이 된다.
+  if(isHost)openConfirm('방에서 나갈까요?',
+    '방을 완전히 나가면 친구들은 대기실에 남고, 남은 사람 중 한 명이 새 방장이 돼요.','방 나가기','leave');
+  else leaveAll();
+};
+$('exitBtn').onclick=()=>{
+  // 게임 중 나가기: 방장은 게임을 아예 나가는 게 아니라 전원이 대기실로 돌아간다.
+  if(isHost)openConfirm('대기실로 돌아갈까요?',
+    '방장 포함 전원이 대기실로 이동해요. 방장은 그대로예요.','대기실로','lobby');
+  else openConfirm('게임에서 나갈까요?','나가면 이 방으로 다시 들어올 수 없어요.','나가기','leave');
 };
 $('confirmCancel').onclick=()=>$('confirmExit').classList.remove('on');
-$('confirmLeave').onclick=()=>{$('confirmExit').classList.remove('on');leaveAll();};
+$('confirmLeave').onclick=()=>{
+  $('confirmExit').classList.remove('on');
+  if(confirmAction==='lobby'&&isHost){returnToLobbyHost();toast('전원 대기실로 돌아왔어요.');}
+  else leaveAll();
+};
 function leaveAll(opts){
   opts=opts||{};
   intentionalLeave=true;
@@ -990,7 +1034,7 @@ function leaveAll(opts){
   clearInterval(presenceTimer);clearInterval(hostAliveTimer);clearInterval(hostPingTimer);
   presenceTimer=hostAliveTimer=hostPingTimer=null;
   peer=null;stopFastRtc();conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';
-  isHost=false;sessionRole=null;netBusy=false;inputDir=null;
+  isHost=false;sessionRole=null;netBusy=false;inputDir=null;hostEpoch=1;
   optimistic=[];renderPos={};localMe=null;guestOutbox=[];
   lobby={players:[null,null,null],mapSel:'random',botFill:true};
   clearTimeout(reconnectTimer);setConnStatus('');$('homeErr').textContent='';
@@ -999,7 +1043,8 @@ function leaveAll(opts){
   setTimeout(()=>{intentionalLeave=false;},300);
 }
 /* ---------- 방장 승계 ----------
-   방장이 명시적으로 나가면 남은 게스트 전원이 대기실로 이동하고,
+   방장이 방을 완전히 떠나거나(대기실 방 나가기) 연결이 끊기면
+   남은 게스트 전원이 대기실로 이동하고,
    접속 중인 게스트 중 한 명이 새 방장(슬롯 0)이 되어 같은 방 코드로
    릴레이/presence를 이어받는다. 나머지 게스트는 새 방장에게 hello를
    다시 보내 같은 대기실에 재등록된다. 혼자 남으면 혼자 대기실에 남아
@@ -1019,12 +1064,13 @@ function buildHostMigration(){
   const ordered=[succ,...remaining.filter(p=>p!==succ)];
   ordered.forEach(p=>{if(p===succ)p.offline=false;});
   while(ordered.length<3)ordered.push(null);
-  return{t:'hostmigrate',mid:'m'+Math.random().toString(36).slice(2,10),
+  return{t:'hostmigrate',mid:'m'+Math.random().toString(36).slice(2,10),ep:hostEpoch+1,
     code:roomCode,successorGid:succ.gid,successorName:succ.name,
     lobby:{players:ordered.slice(0,3),mapSel:lobby.mapSel,botFill:lobby.botFill}};
 }
 function handleHostMigration(d){
   if(!d||d.t!=='hostmigrate'||isHost||intentionalLeave)return;
+  if(d.ep&&d.ep<=hostEpoch&&handledMigrationId)return; // 옛 세대 승계 무시
   if(d.mid&&d.mid===handledMigrationId)return;
   handledMigrationId=d.mid||null;
   const code=d.code||roomCode;
@@ -1032,6 +1078,7 @@ function handleHostMigration(d){
   if(!code||!newLobby||!Array.isArray(newLobby.players))return;
   const myIdx=newLobby.players.findIndex(p=>p&&p.gid===myGuestId);
   if(myIdx<0){toast('방장이 나가서 방에서 나왔어요.');leaveAll({remote:true});return;}
+  if(d.ep)hostEpoch=d.ep;
   clearResultReturn();
   $('confirmExit').classList.remove('on');
   $('result').classList.remove('on');
@@ -1061,6 +1108,41 @@ function handleHostMigration(d){
     toast('방장이 나가서 대기실로 이동했어요. 새 방장은 '+(d.successorName||'친구')+'예요.');
   }
 }
+/* 방장이 연결이 끊기거나 게임을 껐을 때의 승계: 남은 게스트 전원이
+   같은 대기실 명단을 기준으로 같은 후계자를 계산해 전원 대기실로 이동한다.
+   명시적 나가기(게임 중 나가기=대기실 이동)와는 구분된다. */
+function buildGuestMigration(excludeGids){
+  const exclude=new Set(excludeGids||[]);
+  const remaining=lobby.players
+    .map((p,i)=>p&&i>0&&p.gid&&!exclude.has(p.gid)?{...p}:null).filter(Boolean);
+  if(!remaining.length)return null;
+  if(!remaining.some(p=>p.gid===myGuestId))return null;
+  const succ=remaining[0]; // 슬롯 순서로 결정해야 전원이 같은 후계자를 계산한다
+  const ordered=[succ,...remaining.filter(p=>p!==succ)];
+  ordered.forEach(p=>{if(p===succ)p.offline=false;});
+  while(ordered.length<3)ordered.push(null);
+  return{t:'hostmigrate',mid:'m'+Math.random().toString(36).slice(2,10),ep:hostEpoch+1,
+    code:roomCode,successorGid:succ.gid,successorName:succ.name,
+    lobby:{players:ordered.slice(0,3),mapSel:lobby.mapSel,botFill:lobby.botFill}};
+}
+function maybeElectHost(forceExclude){
+  if(isHost||intentionalLeave||mySlot<0||!roomCode)return false;
+  if(relayConnectedCount()===0)return false; // 내 연결이 끊긴 거면 판단하지 않는다
+  const exclude=forceExclude||(guestJoin&&guestJoin.migrateExclude)||[];
+  const mig=buildGuestMigration(exclude);
+  if(!mig)return false;
+  if(mig.successorGid===myGuestId){
+    // 늦게 돌아온 옛 방장이 방을 되찾지 않게 알린다 (세대 검사와 병행)
+    try{guestRelaySend({t:'hosttaken',code:roomCode,ep:mig.ep,successorGid:myGuestId},1);}catch(e){}
+  }
+  handleHostMigration(mig);
+  if(!isHost&&guestJoin){
+    // 새 방장이 응답하지 않으면 그 사람을 제외하고 다시 승계한다
+    guestJoin.migrateExclude=[...exclude,mig.successorGid];
+    guestJoin.migrateDeadline=Date.now()+12000;
+  }
+  return true;
+}
 function stopTimers(){clearInterval(hostTickTimer);clearInterval(guestSendTimer);clearTimeout(joinTimer);hostTickTimer=guestSendTimer=null;}
 
 /* ================= 네트워크 ================= */
@@ -1074,7 +1156,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229g';
+const APP_V='20261229h';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1226,7 +1308,7 @@ function relayConnectedCount(){return relayClients.filter(c=>c.connected).length
 /* ---------- 방 존재(retained presence) ---------- */
 function publishPresence(onlyClient){
   if(!isHost||!roomCode)return;
-  const payload=JSON.stringify({code:roomCode,hid:hostSessionId,hsid:hostRelaySid,v:APP_V,
+  const payload=JSON.stringify({code:roomCode,hid:hostSessionId,hsid:hostRelaySid,ep:hostEpoch,v:APP_V,
     phase:(G&&G.phase==='game')?'game':'lobby',
     players:lobby.players.filter(Boolean).length,
     expiresAt:Date.now()+PRESENCE_TTL,ts:Date.now()});
@@ -1299,6 +1381,14 @@ function connectHostBroker(url,code){
     let env;try{env=JSON.parse(payload);}catch(e){return;}
     if(!env||!env.msg||env.from==='host')return;
     if(relayDedupe(env))return;
+    if(env.msg.t==='hosttaken'){
+      // 연결이 끊긴 사이 방장이 넘어갔다. 옛 방장은 방을 되찾지 않고 나간다.
+      if(isHost&&roomCode&&env.msg.code===roomCode&&env.msg.ep>hostEpoch){
+        toast('연결이 끊긴 사이 방장이 넘어갔어요.');
+        leaveAll({remote:true});
+      }
+      return;
+    }
     const gid=env.from;
     let conn=[...conns.keys()].find(k=>k._guestId===gid);
     if(!conn){
@@ -1518,12 +1608,18 @@ function startGuestTimers(){
         guestRelaySend({t:'ping',pt:now},0);
       }
       if(guestJoin.hostbyeAt&&now-guestJoin.hostbyeAt>2500&&lastHostMsgAt<=guestJoin.hostbyeAt){
-        setConnStatus('방장 연결이 끊겼어요. 다시 연결을 기다리는 중…',true);
+        setConnStatus('방장 연결이 끊겼어요. 돌아오지 않으면 새 방장을 정해요…',true);
       }
-      if(guestJoin.hostbyeAt&&now-guestJoin.hostbyeAt>4000&&lastHostMsgAt<=guestJoin.hostbyeAt){
+      // 방장이 아예 연결이 끊기거나 게임을 끈 경우: 잠깐 기다렸다가 승계한다.
+      // (창 전환으로 잠깐 끊긴 방장이 돌아올 시간을 준다)
+      if(guestJoin.hostbyeAt&&now-guestJoin.hostbyeAt>8000&&lastHostMsgAt<=guestJoin.hostbyeAt+100){
         guestJoin.hostbyeAt=0;
+        if(maybeElectHost())return;
         enterGuestReconnect('방장이 잠시 자리를 비웠어요. 다시 연결을 기다리는 중…');
         return;
+      }
+      if(lastHostMsgAt&&now-lastHostMsgAt>16000&&mySlot>=0){
+        if(maybeElectHost())return;
       }
       if(lastHostMsgAt&&now-lastHostMsgAt>12000){
         guestJoin.settled=false;guestJoin.reconnect=true;
@@ -1536,6 +1632,13 @@ function startGuestTimers(){
       return;
     }
     // 참가/재연결 중
+    if(guestJoin.reconnect&&mySlot>=0&&guestJoin.migrateDeadline&&now>guestJoin.migrateDeadline){
+      guestJoin.migrateDeadline=0;
+      if(maybeElectHost(guestJoin.migrateExclude||[]))return;
+    }else if(guestJoin.reconnect&&mySlot>=0&&lastHostMsgAt&&now-lastHostMsgAt>16000
+        &&!guestJoin.migrateDeadline){
+      if(maybeElectHost())return;
+    }
     if(now-(guestJoin.lastHelloAt||0)>=2000)sendGuestHello();
     const status=guestStatusText();
     if($('home').classList.contains('on'))$('homeErr').textContent=status;
@@ -1586,7 +1689,9 @@ function connectGuestBroker(url,code){
       if(!payload)return; // retained 삭제됨
       let pr;try{pr=JSON.parse(payload);}catch(e){return;}
       if(pr&&pr.expiresAt>Date.now()){
+        if(pr.ep&&pr.ep<hostEpoch)return; // 옛 방장 presence 무시
         guestJoin.presenceSeen=true;
+        if(pr.ep)hostEpoch=pr.ep;
         if(pr.hsid)guestJoin.hsid=pr.hsid;
         guestJoin.presenceExpiresAt=pr.expiresAt;
         if(!guestJoin.settled){
@@ -1603,6 +1708,10 @@ function connectGuestBroker(url,code){
     if(env.to&&env.to!==myGuestId)return;
     if(relayDedupe(env))return;
     const d=env.msg;
+    if(d.ep&&d.ep<hostEpoch)return; // 옛 방장 메시지 무시
+    if(d.hsid&&guestJoin.hsid&&d.hsid!==guestJoin.hsid&&(!d.ep||d.ep<=hostEpoch)
+       &&d.t!=='welcome'&&d.t!=='resume'&&d.t!=='hostmigrate')return;
+    if(d.ep&&d.ep>hostEpoch)hostEpoch=d.ep;
     lastHostMsgAt=Date.now();
     if(d.t==='hostbye'){
       if(d.sid&&guestJoin.hsid&&d.sid!==guestJoin.hsid)return; // 재연결 전 소켓의 낡은 유언
@@ -1679,6 +1788,7 @@ function startGuestRelay(code,opts){
 $('createBtn').onclick=()=>{
   if(netBusy)return;
   ensureAudio();
+  hostEpoch=1;
   myName=getName();$('homeErr').textContent='방 만드는 중…';
   setNetBusy(true);
   startHost(makeCode(),null,null,false);
@@ -1778,6 +1888,7 @@ function startJoin(code,opts){
   code=cleanCode(code);
   if(code.length!==4){$('homeErr').textContent='방 코드 4자리를 입력해주세요.';return;}
   intentionalLeave=false;sessionRole='guest';
+  if(!opts.restore)hostEpoch=1;
   setNetBusy(true);
   startGuestRelay(code,{reconnect:!!opts.restore,onFail:(kind)=>{
     if(typeof Peer!=='undefined')tryJoinPeer(code,1);
@@ -1904,6 +2015,8 @@ addEventListener('online',()=>{
 
 /* ---------- 호스트 데이터 처리 ---------- */
 function hostSendAll(conn,msg,qos){
+  if(msg.ep==null)msg.ep=hostEpoch;
+  if(msg.hsid==null)msg.hsid=hostRelaySid;
   const rtcOk=conn._rtc&&conn._rtc.open&&(msg.t==='state'||msg.t==='pong'||msg.t==='hostping');
   if(rtcOk)try{conn._rtc.send(msg);}catch(e){}
   // 직접 채널이 건강하면 가벼운 상태는 릴레이 중복을 500ms에 한 번으로 줄인다.
@@ -1916,14 +2029,14 @@ function hostSendAll(conn,msg,qos){
   else try{conn.send(msg,qos);}catch(e){}
 }
 function broadcastLobby(){
-  const msg={t:'lobby',lobby,code:roomCode};
+  const msg={t:'lobby',lobby,code:roomCode,ep:hostEpoch};
   for(const c of conns.keys())hostSendAll(c,msg);
   publishPresence();
   saveHostSession();
 }
 function hostSendResume(conn,slot){
   const inGame=G&&G.phase==='game';
-  hostSendAll(conn,{t:inGame?'resume':'welcome',slot,code:roomCode,lobby,hsid:hostRelaySid,
+  hostSendAll(conn,{t:inGame?'resume':'welcome',slot,code:roomCode,lobby,hsid:hostRelaySid,ep:hostEpoch,
     state:inGame?serialize():null,v:APP_V});
 }
 function attachPendingFastRtc(conn){
@@ -1995,6 +2108,8 @@ function hostOnData(conn,d){
     }
   }else if(d.t==='pos'&&G&&G.phase==='game'){
     hostAcceptPos(slot,d);
+  }else if(d.t==='hitack'&&G&&G.phase==='game'){
+    hostHitAck(slot,d);
   }else if(d.t==='place'&&G&&G.phase==='game'){
     if(typeof d.x==='number')hostAcceptPos(slot,d); // 설치 직전 위치를 먼저 반영
     hostPlace(slot,d.gx,d.gy);
@@ -2031,6 +2146,8 @@ function hostOnLeave(conn,explicit,reason){
 }
 function guestOnData(d){
   if(!d||!d.t)return;
+  if(d.ep&&d.ep<hostEpoch)return; // 옛 방장 메시지 무시
+  if(d.ep&&d.ep>hostEpoch)hostEpoch=d.ep;
   lastHostMsgAt=Date.now();
   if(d.t==='hostmigrate'){handleHostMigration(d);return;}
   if(d.t==='hostping'){
@@ -2112,8 +2229,9 @@ function startGame(){
   players.sort((a,b)=>a.slot-b.slot);
   const themeIdx=lobby.mapSel==='random'?rnd(THEMES.length):Number(lobby.mapSel);
   G={phase:'game',themeIdx,grid:genMap(themeIdx),items:{},balloons:[],blasts:[],
-     players,winner:null,total:players.length,nextBalloonId:1,hitDone:new Set()};
+     players,winner:null,total:players.length,nextBalloonId:1,nextBlastId:1,hitDone:new Set()};
   clearResultReturn();resultShownFor=null;resultSoundFor=null;
+  pendingHitAcks.clear();seenBlastIds=new Set();
   optimistic=[];renderPos={};snapVel={};lastSentGridKey='';lastSentItemsKey='';
   for(const p of players)renderPos[p.slot]={x:p.x,y:p.y};
   const msg={t:'start',state:serialize()};
@@ -2132,7 +2250,7 @@ function serialize(){
       balloons:p.balloons,range:p.range,speedLv:p.speedLv,offline:!!p.offline,
       bubbleLeft:p.state==='bubble'?Math.max(0,p.bubbleUntil-Date.now()):0})),
     balloons:G.balloons.map(b=>({id:b.id,gx:b.gx,gy:b.gy,owner:b.owner,explodeAt:b.explodeAt})),
-    blasts:G.blasts.map(b=>({gx:b.gx,gy:b.gy,arms:b.arms,until:b.until}))};
+    blasts:G.blasts.map(b=>({id:b.id,gx:b.gx,gy:b.gy,arms:b.arms,until:b.until}))};
 }
 let lastSessionSaveAt=0;
 let stateSeq=0,lastBcastAt=0,lastSentGridKey='',lastSentItemsKey='',lastFullStateAt=0;
@@ -2149,7 +2267,7 @@ function serializeLight(){
       p.state==='bubble'?Math.max(0,p.bubbleUntil-now):0,p._ackSeq||0,
       p.isBot?1:(p.slot===mySlot?(inputDir?1:0):(p._mv||0))]),
     b:G.balloons.map(b=>[b.id,b.gx,b.gy,b.owner,Math.max(0,b.explodeAt-now)]),
-    bl:G.blasts.map(b=>[b.gx,b.gy,b.arms.up,b.arms.down,b.arms.left,b.arms.right,
+    bl:G.blasts.map(b=>[b.id,b.gx,b.gy,b.arms.up,b.arms.down,b.arms.left,b.arms.right,
       Math.max(0,b.until-now)])};
   if(changed||now-lastFullStateAt>2000){
     s.grid=gridKey;s.items=G.items;
@@ -2184,6 +2302,25 @@ function hostAcceptPos(slot,d){
   updateSnap(slot,p.x,p.y,d.ts,p.dir,d.seq,d.mv);
   broadcastState(false,8); // 다른 게스트에게 프레임 대기 없이 바로 전파
   if(p.passId!=null){const b=G.balloons.find(b=>b.id===p.passId);if(!b||balloonExited(p.x,p.y,b))p.passId=null;}
+}
+/* 게스트 피격은 본인 화면 기준으로 본인이 판정해 hitack으로 알린다.
+   방장이 보는 게스트 위치는 지연돼 있어, 방장 기준으로 판정하면
+   본인 화면에서는 안 닿았는데 갇히거나 닿았는데 안 갇히는 일이 생긴다.
+   응답이 없을 때만 방장 위치 기준으로 폴백 판정한다. */
+const pendingHitAcks=new Map(); // blastId -> {at,hostHit:Set,acked:Set}
+function applyBubble(p,now){
+  if(!p||p.state!=='alive'||now<p.graceUntil||p.offline)return false;
+  p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;sfxBubble(p.slot);
+  return true;
+}
+function hostHitAck(slot,d){
+  if(!G||G.phase!=='game')return;
+  const pend=pendingHitAcks.get(d.bid);
+  if(pend)pend.acked.add(slot);
+  if(d.hit){
+    const p=G.players.find(p=>p.slot===slot);
+    if(applyBubble(p,Date.now())){broadcastState(true);checkWinner();}
+  }
 }
 function hostPlace(slot,gx,gy){
   const p=G.players.find(p=>p.slot===slot);
@@ -2229,6 +2366,18 @@ function hostTick(dt,nowMs){
       else if(now>=p.bubbleUntil){p.state='alive';p.graceUntil=now+1500;}
     }
   }
+  // 게스트 피격 응답이 없으면 방장 위치 기준으로 폴백 판정
+  for(const [bid,pend] of [...pendingHitAcks.entries()]){
+    if(now-pend.at<900)continue;
+    pendingHitAcks.delete(bid);
+    let changed=false;
+    for(const slot of pend.hostHit){
+      if(pend.acked.has(slot))continue;
+      const p=G.players.find(p=>p.slot===slot);
+      if(applyBubble(p,now))changed=true;
+    }
+    if(changed){broadcastState(true);checkWinner();}
+  }
   updateHud();
 }
 function explodeChain(due,now){
@@ -2236,7 +2385,9 @@ function explodeChain(due,now){
   // 연쇄가 이어져도(그 물줄기가 또 다른 풍선에 닿아도) 같은 틱 안에서 전부 터진다.
   // 물줄기 범위는 blastCalc 규칙 그대로라 장애물/상자 뒤 풍선은 연쇄되지 않는다.
   const queue=[...due],done=new Set();
-  let explodedAny=false,bubbledSlots=[];
+  let explodedAny=false;
+  const blastId=G.nextBlastId=(G.nextBlastId||1)+1;
+  const unionCells=[],unionKeys=new Set();
   while(queue.length){
     const b=queue.shift();
     if(done.has(b.id))continue;
@@ -2248,24 +2399,30 @@ function explodeChain(due,now){
       G.grid[bx.y*W+bx.x]=0;
       if(Math.random()<ITEM_RATE)G.items[key(bx.x,bx.y)]=['balloon','range','speed'][rnd(3)];
     }
-    G.blasts.push({gx:b.gx,gy:b.gy,cells,arms,until:now+BLAST_MS,hitSlots:new Set()});
-    // 피격은 폭발 순간의 위치로만 판정: 그때 물줄기 범위에 있던 캐릭터만 갇힌다.
-    // 상자가 부서진 칸으로 폭발 뒤에 진입하는 경우는 안전하다.
-    for(const p of G.players){
-      if(p.state!=='alive'||now<p.graceUntil||p.offline)continue; // 재연결 대기 중에는 보호
-      for(const c of cells){
-        if(Math.abs(p.x-(c.x+0.5))<0.42&&Math.abs(p.y-(c.y+0.5))<0.42){
-          p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;bubbledSlots.push(p.slot);
-          break;
-        }
-      }
+    G.blasts.push({id:blastId,gx:b.gx,gy:b.gy,cells,arms,until:now+BLAST_MS,hitSlots:new Set()});
+    for(const c of cells){
+      const k=c.x+','+c.y;
+      if(!unionKeys.has(k)){unionKeys.add(k);unionCells.push(c);}
     }
     for(const ob of G.balloons){
       if(!done.has(ob.id)&&cells.some(c=>c.x===ob.gx&&c.y===ob.gy))queue.push(ob);
     }
   }
-  if(explodedAny){sfxExplode(due[0]?due[0].owner:null);broadcastState(true);}
-  for(const slot of bubbledSlots)sfxBubble(slot);
+  if(!explodedAny)return;
+  /* 피격은 폭발 순간의 위치로만 판정한다. 폭발 뒤 물줄기 칸으로
+     새로 진입해도(상자 부서진 칸 포함) 갇히지 않는다.
+     방장 본인과 봇은 방장 화면 위치로 즉시 판정하고,
+     게스트는 본인 화면 기준으로 본인이 판정해 hitack으로 알린다. */
+  const hostHit=new Set();
+  for(const p of G.players){
+    if(p.state!=='alive'||now<p.graceUntil||p.offline)continue; // 재연결 대기 중에는 보호
+    if(!blastHit(p.x,p.y,unionCells))continue;
+    if(p.isBot||p.slot===mySlot)applyBubble(p,now);
+    else hostHit.add(p.slot); // 게스트: 본인 판정 대기, 무응답 시 폴백
+  }
+  if(hostHit.size||G.players.some(p=>!p.isBot&&p.slot!==mySlot&&p.state==='alive'))
+    pendingHitAcks.set(blastId,{at:now,hostHit,acked:new Set()});
+  sfxExplode(due[0]?due[0].owner:null);broadcastState(true);
 }
 function explode(b,now){explodeChain([b],now);}
 /* 풍선들이 시간순으로 터지는 전체 그림을 시뮬레이션해 위험 칸 합집합을 구한다.
@@ -2511,6 +2668,28 @@ function botTick(p,dt,now){
 
 /* ================= 게스트 ================= */
 let guestPrev=null;
+let seenBlastIds=new Set(); // 이미 피격 판정한 폭발 id
+function guestJudgeBlasts(newBlasts){
+  // 폭발이 내 화면에 도착한 시점에서, 편도 지연만큼 되돌린 내 위치로 판정한다.
+  // 폭발 순간에 물줄기에 닿아 있었으면 갇히고, 폭발 뒤에 들어간 경우는 안전하다.
+  const cells=[];
+  for(const bl of newBlasts)cells.push(...blastCellsFromArms(bl));
+  const me=G&&G.players.find(p=>p.slot===mySlot);
+  let hit=0;
+  if(me&&me.state==='alive'&&localMe&&G.winner==null){
+    const back=Math.max(0,Math.min(200,netRtt/2));
+    const target=Date.now()-back;
+    let pos={x:localMe.x,y:localMe.y};
+    if(localHist.length){
+      let best=localHist[0];
+      for(const h of localHist){if(h.t<=target)best=h;else break;}
+      pos=best;
+    }
+    hit=blastHit(pos.x,pos.y,cells)?1:0;
+  }
+  for(const bid of [...new Set(newBlasts.map(b=>b.id))])
+    try{if(hostConn)hostConn.send({t:'hitack',bid,hit},1);}catch(e){}
+}
 function guestSnapshotPrev(){
   if(!G){guestPrev=null;return;}
   guestPrev={
@@ -2572,6 +2751,7 @@ function guestStart(d){
   G=deserialize(d.state);
   clearResultReturn();resultShownFor=null;resultSoundFor=null;
   optimistic=[];renderPos={};snapVel={};localHist=[];lastStateN=0;sentPosHist.clear();lastAckChecked=0;
+  seenBlastIds=new Set((G.blasts||[]).map(b=>b.id));
   guestSnapshotPrev();
   for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,d.state.ts,p.dir,null);}
   const me=G.players.find(p=>p.slot===mySlot);
@@ -2616,9 +2796,9 @@ function applyLightState(s){
   G.balloons=s.b.map(a=>({id:a[0],gx:a[1],gy:a[2],owner:a[3],explodeAt:now+a[4]}));
   const prevBlasts=G.blasts||[];
   G.blasts=s.bl.map(a=>{
-    const prev=prevBlasts.find(o=>o.gx===a[0]&&o.gy===a[1]);
-    return{gx:a[0],gy:a[1],arms:{up:a[2],down:a[3],left:a[4],right:a[5]},
-      until:now+a[6],_localUntil:prev&&prev._localUntil?prev._localUntil:perf+BLAST_MS};
+    const prev=prevBlasts.find(o=>o.id===a[0]&&o.gx===a[1]&&o.gy===a[2]);
+    return{id:a[0],gx:a[1],gy:a[2],arms:{up:a[3],down:a[4],left:a[5],right:a[6]},
+      until:now+a[7],_localUntil:prev&&prev._localUntil?prev._localUntil:perf+BLAST_MS};
   });
   return true;
 }
@@ -2653,6 +2833,11 @@ function guestState(d){
     let newBlast=null;
     for(const bl of G.blasts)if(!prev.blasts.has(bl.gx+','+bl.gy))newBlast=bl;
     if(newBlast)sfxExplode(null);
+    const freshBlasts=G.blasts.filter(bl=>bl.id!=null&&!seenBlastIds.has(bl.id));
+    if(freshBlasts.length){
+      for(const bl of freshBlasts)seenBlastIds.add(bl.id);
+      guestJudgeBlasts(freshBlasts);
+    }
     for(const p of G.players){
       const pp=prev.players.get(p.slot);
       if(!pp)continue;
@@ -2697,11 +2882,13 @@ function resetGameView(){
   $('result').classList.remove('on');
   stopTimers();
   G=null;resultSoundFor=null;resultShownFor=null;
-  optimistic=[];renderPos={};snapVel={};localMe=null;inputDir=null;guestPrev=null;
+  optimistic=[];renderPos={};snapVel={};localMe=null;inputDir=null;guestPrev=null;seenBlastIds=new Set();
 }
 function returnToLobbyHost(){
   if(!isHost)return;
   clearResultReturn();
+  pendingHitAcks.clear();
+  $('confirmExit').classList.remove('on');
   // 게임 중 나간 사람은 대기실에 남기지 않는다. 끊긴 사람은 슬롯을 유지해
   // 재연결하면 같은 자리로 돌아오고, 대기실 타임아웃이 지나면 슬롯이 비워진다.
   if(G)for(const p of G.players)if(!p.isBot&&p.left)lobby.players[p.slot]=null;
@@ -2709,7 +2896,7 @@ function returnToLobbyHost(){
     if(lobby.players[slot])lobby.players[slot].offline=!!conn._offline;
   }
   resetGameView();
-  const msg={t:'tolobby',lobby,code:roomCode};
+  const msg={t:'tolobby',lobby,code:roomCode,ep:hostEpoch};
   for(const c of conns.keys())hostSendAll(c,msg,1);
   show('lobby');renderLobby();
   broadcastLobby();publishPresence();saveHostSession();updateHostNetStatus();
@@ -4302,6 +4489,7 @@ document.addEventListener('touchmove',e=>{if($('game').classList.contains('on'))
   if(host&&(!guest||host.ts>=guest.ts)){
     myName=host.name||getName();
     $('nickInput').value=myName;
+    if(host.epoch)hostEpoch=host.epoch;
     startHost(host.code,host.lobby,host.G?restoreFullG(host.G):null,true);
     toast('이전 방('+host.code+')으로 다시 연결했어요');
   }else if(guest){
@@ -4309,6 +4497,7 @@ document.addEventListener('touchmove',e=>{if($('game').classList.contains('on'))
     $('nickInput').value=myName;
     mySlot=(typeof guest.slot==='number')?guest.slot:-1;
     roomCode=guest.code;
+    if(guest.epoch)hostEpoch=guest.epoch;
     $('homeErr').textContent='이전 방('+guest.code+')으로 다시 연결 중…';
     startJoin(guest.code,{restore:true});
   }
@@ -4331,6 +4520,10 @@ window.__ppongTest={
     localMe:localMe?{x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3)}:null,
     wakeLock:!!wakeLockObj,netBusy,errors:window.__errors||[],relayGen,guestJoin:guestJoin?{settled:guestJoin.settled,presenceSeen:guestJoin.presenceSeen,code:guestJoin.code}:null}),
   closeRelaySockets:()=>{for(const c of relayClients){try{if(c.ws)c.ws.close();}catch(e){}}},
+  killPage:()=>{intentionalLeave=true;clearInterval(presenceTimer);clearInterval(hostAliveTimer);clearInterval(hostPingTimer);clearInterval(hostTickTimer);clearInterval(guestTimer);for(const c of relayClients){try{if(c.ws)c.ws.close();}catch(e){}}},
+  blastHit:(x,y,cells)=>blastHit(x,y,cells),
+  blastOverlapRatio:(x,y,cells)=>blastOverlapRatio(x,y,cells),
+  hostEpoch:()=>hostEpoch,
   playTestSounds:()=>{ensureAudio();sfxPlace(mySlot);sfxExplode(mySlot);sfxItem(mySlot);sfxBubble(mySlot);sfxDead(mySlot);return sfxCount;}
 };
 </script>
