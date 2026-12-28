@@ -4,7 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>뿅뿅아케이드</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+window.__peerCdnIdx=0;
+window.__peerFallback=function(){
+  var urls=['https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js','https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'];
+  if(window.__peerCdnIdx>=urls.length)return;
+  var sc=document.createElement('script');sc.src=urls[window.__peerCdnIdx++];
+  sc.onerror=window.__peerFallback;document.head.appendChild(sc);
+};
+</script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="__peerFallback()"></script>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#fff7ed;font-family:"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#3f3654}
@@ -31,6 +40,7 @@
   #roomCodeRow{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:10px}
   #roomCode{font-size:clamp(29px,8.5vw,40px);line-height:1.15;font-weight:900;letter-spacing:9px;color:#334155;background:rgba(255,255,255,.94);border:3px dashed #f472b6;border-radius:17px;padding:2px 7px 2px 16px;cursor:pointer}
   #roomCodeHint{font-size:13px;font-weight:800;color:#64748b;line-height:1.35}
+  #netStatus{flex:0 0 auto;text-align:center;font-size:13px;font-weight:800;color:#0284c7;min-height:18px}
   #slots{flex:.86 1 0;display:flex;flex-direction:column;gap:6px;min-height:0}
   .slot{flex:1;display:flex;align-items:center;gap:11px;background:rgba(255,255,255,.92);border:3px solid #e2e8f0;border-radius:18px;padding:3px 12px;min-height:0}
   .slot.empty{border-style:dashed;border-color:#cbd5e1;background:rgba(255,255,255,.58);color:#94a3b8}
@@ -137,6 +147,7 @@
     <div id="roomCode" title="눌러서 복사">----</div>
     <div id="roomCodeHint">친구에게 알려주세요<br>눌러서 복사</div>
   </div>
+  <div id="netStatus"></div>
   <div id="slots"></div>
   <div class="secLabel">캐릭터</div>
   <div id="charRow"></div>
@@ -702,7 +713,7 @@ function leaveAll(){
   try{for(const c of conns.keys())c.close();}catch(e){}
   try{if(hostConn)hostConn.close();}catch(e){}
   try{if(peer)peer.destroy();}catch(e){}
-  peer=null;conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';
+  peer=null;conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';netBusy=false;clearTimeout(reconnectTimer);setNetStatus('');
   show('home');
 }
 function stopTimers(){clearInterval(hostTickTimer);clearInterval(guestSendTimer);clearTimeout(joinTimer);hostTickTimer=guestSendTimer=null;}
@@ -718,49 +729,109 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
+const APP_V='20261228b';
+const PEER_OPTS={debug:0,config:{iceServers:[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'},
+  {urls:'stun:stun.cloudflare.com:3478'},
+  {urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478','turn:eu-0.turn.peerjs.com:3478?transport=tcp','turn:us-0.turn.peerjs.com:3478?transport=tcp'],username:'peerjs',credential:'peerjsp'}
+]}};
+let netBusy=false,reconnectTimer=null;
+function setNetStatus(t){const el=$('netStatus');if(el)el.textContent=t||'';}
+function peerReady(){
+  if(typeof Peer!=='undefined')return true;
+  $('homeErr').textContent='연결 모듈을 불러오는 중이에요. 잠시 뒤 다시 눌러주세요.';
+  if(window.__peerFallback)window.__peerFallback();
+  return false;
+}
 $('createBtn').onclick=()=>{
-  if(typeof Peer==='undefined'){$('homeErr').textContent='연결 모듈을 불러오지 못했어요. 새로고침해주세요.';return;}
+  if(netBusy)return;
+  if(!peerReady())return;
   myName=getName();$('homeErr').textContent='방 만드는 중…';
-  tryCreate(0);
+  netBusy=true;tryCreate(0);
 };
 function tryCreate(tries){
   roomCode=makeCode();
-  peer=new Peer(peerId(roomCode),{debug:0});
+  peer=new Peer(peerId(roomCode),PEER_OPTS);
+  let opened=false;
   peer.on('open',()=>{
+    if(opened){setNetStatus('친구가 코드로 참가할 수 있어요');return;}
+    opened=true;netBusy=false;
     isHost=true;mySlot=0;
     lobby={players:[{name:myName,char:'random',color:validColor(localStorage.getItem('ppongColor'))?localStorage.getItem('ppongColor'):COLORS[0]},null,null],mapSel:'random',botFill:true};
     $('homeErr').textContent='';show('lobby');renderLobby();
+    setNetStatus('친구가 코드로 참가할 수 있어요');
   });
   peer.on('connection',conn=>{
+    setNetStatus('친구가 접속하는 중…');
     conn.on('data',d=>hostOnData(conn,d));
     conn.on('close',()=>hostOnLeave(conn));
     conn.on('error',()=>hostOnLeave(conn));
   });
+  peer.on('disconnected',()=>{
+    // 화면 꺼짐/앱 전환 등으로 시그널링이 끊기면 방 코드가 사라지므로 자동 재등록
+    if(peer&&!peer.destroyed){
+      setNetStatus('연결이 끊겼어요. 다시 연결 중… (친구는 잠시 뒤 다시 시도)');
+      clearTimeout(reconnectTimer);
+      reconnectTimer=setTimeout(()=>{try{if(peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();}catch(e){}},800);
+    }
+  });
   peer.on('error',e=>{
     if(e.type==='unavailable-id'&&tries<8){try{peer.destroy();}catch(_){}tryCreate(tries+1);}
-    else{$('homeErr').textContent='연결에 실패했어요. 인터넷을 확인하고 다시 시도해주세요.';}
+    else if(!opened){netBusy=false;$('homeErr').textContent='방 만들기에 실패했어요. 인터넷을 확인하고 다시 시도해주세요.';}
+    else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed'){
+      setNetStatus('연결이 불안정해요. 다시 연결 중…');
+      clearTimeout(reconnectTimer);
+      reconnectTimer=setTimeout(()=>{try{if(peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();}catch(_){}},1500);
+    }
   });
 }
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&peer&&!peer.destroyed&&peer.disconnected){
+    try{peer.reconnect();}catch(e){}
+  }
+});
 $('joinBtn').onclick=()=>{
-  if(typeof Peer==='undefined'){$('homeErr').textContent='연결 모듈을 불러오지 못했어요. 새로고침해주세요.';return;}
+  if(netBusy)return;
+  if(!peerReady())return;
   myName=getName();
-  const code=$('codeInput').value.trim().toUpperCase();
+  const code=$('codeInput').value.replace(/[^a-zA-Z0-9]/g,'').toUpperCase();
   if(code.length!==4){$('homeErr').textContent='방 코드 4자리를 입력해주세요.';return;}
-  $('homeErr').textContent='접속 중…';
-  peer=new Peer({debug:0});
+  netBusy=true;
+  tryJoin(code,1);
+};
+function tryJoin(code,attempt){
+  const MAX=6;
+  $('homeErr').textContent=attempt===1?'방 찾는 중…':'방 찾는 중… 다시 시도 '+attempt+'/'+MAX;
+  try{if(peer)peer.destroy();}catch(e){}
+  peer=new Peer(PEER_OPTS);
+  let done=false;
+  const fail=(kind)=>{
+    if(done)return;done=true;clearTimeout(joinTimer);
+    try{if(peer)peer.destroy();}catch(e){}
+    if(attempt<MAX&&(kind==='unavailable'||kind==='timeout'||kind==='network')){
+      setTimeout(()=>tryJoin(code,attempt+1),Math.min(1500*attempt,6000));
+    }else{
+      netBusy=false;
+      $('homeErr').textContent=
+        kind==='unavailable'?'방을 찾을 수 없어요. 코드가 맞는지, 방장이 대기실을 켜둔 상태인지 확인해주세요.':
+        kind==='timeout'?'연결이 안 돼요. 방장이 대기실을 켜둔 채로, 둘 다 새로고침한 뒤 다시 시도해주세요.':
+        '연결에 실패했어요. 인터넷을 확인하고 다시 시도해주세요.';
+    }
+  };
+  joinTimer=setTimeout(()=>fail('timeout'),7000);
   peer.on('open',()=>{
     hostConn=peer.connect(peerId(code),{reliable:true});
-    joinTimer=setTimeout(()=>{$('homeErr').textContent='방을 찾을 수 없어요. 코드를 확인해주세요.';leaveAll();},9000);
-    hostConn.on('open',()=>hostConn.send({t:'hello',name:myName,color:localStorage.getItem('ppongColor')}));
-    hostConn.on('data',guestOnData);
-    hostConn.on('close',()=>{if(mySlot>=0){toast('방장과의 연결이 끊겼어요.');leaveAll();}});
-    hostConn.on('error',()=>{clearTimeout(joinTimer);$('homeErr').textContent='접속에 실패했어요. 코드를 확인해주세요.';});
+    hostConn.on('open',()=>{done=true;clearTimeout(joinTimer);joinTimer=setTimeout(()=>{done=false;fail('timeout');},7000);hostConn.send({t:'hello',name:myName,color:localStorage.getItem('ppongColor'),v:APP_V});});
+    hostConn.on('data',d=>{if(d&&d.t==='welcome'){done=true;clearTimeout(joinTimer);netBusy=false;}guestOnData(d);});
+    hostConn.on('close',()=>{if(mySlot>=0){toast('방장과의 연결이 끊겼어요.');leaveAll();}else fail('timeout');});
+    hostConn.on('error',()=>fail('timeout'));
   });
   peer.on('error',e=>{
-    clearTimeout(joinTimer);
-    $('homeErr').textContent=(e.type==='peer-unavailable')?'방을 찾을 수 없어요. 코드를 확인해주세요.':'연결에 실패했어요. 다시 시도해주세요.';
+    if(e.type==='peer-unavailable')fail('unavailable');
+    else fail('network');
   });
-};
+}
 function broadcastLobby(){
   const msg={t:'lobby',lobby,code:roomCode};
   for(const c of conns.keys())try{c.send(msg);}catch(e){}
@@ -773,7 +844,8 @@ function hostOnData(conn,d){
     if(slot<0){try{conn.send({t:'error',msg:'방이 꽉 찼어요. (최대 3명)'});}catch(e){}return;}
     lobby.players[slot]={name:String(d.name||'플레이어').slice(0,8),char:'random',color:assignLobbyColor(slot,d.color)};
     conns.set(conn,slot);
-    conn.send({t:'welcome',slot,code:roomCode,lobby});
+    setNetStatus('친구가 참가했어요');
+    conn.send({t:'welcome',slot,code:roomCode,lobby,v:APP_V});
     broadcastLobby();renderLobby();
     return;
   }
@@ -807,6 +879,7 @@ function guestOnData(d){
   if(d.t==='welcome'){
     clearTimeout(joinTimer);
     isHost=false;mySlot=d.slot;roomCode=d.code;lobby=d.lobby;
+    if(d.v&&d.v!==APP_V)toast('버전이 달라요. 둘 다 새로고침해주세요.');
     $('homeErr').textContent='';show('lobby');renderLobby();
   }else if(d.t==='error'){
     clearTimeout(joinTimer);$('homeErr').textContent=d.msg;leaveAll();
