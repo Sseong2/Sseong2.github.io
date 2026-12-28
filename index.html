@@ -527,7 +527,15 @@ let optimistic=[];   // guest optimistic balloons {id,gx,gy,until}
 let renderPos={};    // slot -> {x,y} smoothed
 let snapVel={};      // slot -> 원격 플레이어 스냅샷 버퍼 (보간용)
 let localHist=[];    // 게스트 내 위치 히스토리 (서버 보정 비교용)
-let netRtt=0;        // 릴레이 왕복 지연 추정(ms)
+let netRtt=0;        // 왕복 지연 추정(ms, 빠른 경로 기준)
+let netJitter=0;     // 왕복 지연 변동 추정(ms)
+function updateRtt(r){
+  if(!(r>0&&r<5000))return;
+  if(netRtt)netJitter=netJitter*0.7+Math.abs(r-netRtt)*0.3;
+  // 빠른 표본에는 빨리, 느린 표본에는 천천히 반응해 가장 빠른 경로를 기준으로 삼는다
+  netRtt=netRtt?netRtt+(r-netRtt)*(r<netRtt?0.5:0.12):r;
+}
+let rtcPeer=null,rtcConn=null,rtcCode='',rtcTries=0,rtcRetryTimer=null,lastHostPingPt=0;
 let localMe=null;    // guest local player sim {x,y,passId}
 let posSeq=0,lastAckChecked=0;const sentPosHist=new Map(); // 보낸 위치 seq->좌표 (서버 ack와 정확히 비교)
 let lastMoveVec=null,lastMoveAt=0; // 마지막 이동 방향 (멈춘 뒤 뒤쪽 보정 방지용)
@@ -606,20 +614,22 @@ function volForSlot(slot){
   }catch(e){}
   return v;
 }
-function sfxPlace(slot){ // 뽁
+function sfxPlace(slot){ // 뽁 (내 물풍선만)
+  if(slot!==mySlot)return;
   if(!sfxGate('place',70))return;sfxCount++;
   const v=0.5*volForSlot(slot);
   tone('sine',640,170,0.13,v);
   noiseBurst(0.06,v*0.35,'bandpass',900,500);
 }
-function sfxExplode(slot){ // 펑 + 물소리
+function sfxExplode(slot){ // 펑 + 물소리 (누가 터뜨렸든 전원에게 같은 크기로)
   if(!sfxGate('explode',90))return;sfxCount++;
-  const v=0.85*volForSlot(slot);
+  const v=0.85;
   tone('sine',150,38,0.42,v);
   noiseBurst(0.5,v*0.8,'lowpass',1600,180);
   noiseBurst(0.38,v*0.45,'bandpass',700,2200,0.03);
 }
-function sfxItem(slot){
+function sfxItem(slot){ // 내 아이템만
+  if(slot!==mySlot)return;
   if(!sfxGate('item',90))return;sfxCount++;
   const v=0.42*volForSlot(slot);
   tone('sine',880,880,0.1,v);tone('sine',1318,1318,0.16,v,0.09);
@@ -971,7 +981,7 @@ function leaveAll(opts){
   clearInterval(guestTimer);guestTimer=null;
   clearInterval(presenceTimer);clearInterval(hostAliveTimer);clearInterval(hostPingTimer);
   presenceTimer=hostAliveTimer=hostPingTimer=null;
-  peer=null;conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';
+  peer=null;stopFastRtc();conns.clear();hostConn=null;G=null;mySlot=-1;roomCode='';
   isHost=false;sessionRole=null;netBusy=false;inputDir=null;
   optimistic=[];renderPos={};localMe=null;guestOutbox=[];
   lobby={players:[null,null,null],mapSel:'random',botFill:true};
@@ -993,7 +1003,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229e';
+const APP_V='20261229f';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1245,7 +1255,11 @@ function connectHostBroker(url,code){
     if(conn._offline&&env.msg.t!=='ping')markGuestOnline(conn);
     if(env.msg.t==='ping'){
       if(conn._offline)markGuestOnline(conn);
-      if(env.msg.pt)try{conn.send({t:'pong',pt:env.msg.pt},0);}catch(e){}
+      if(env.msg.pt&&env.msg.pt>(conn._lastPingPt||0)){
+        conn._lastPingPt=env.msg.pt;
+        try{if(conn.sendMulti)conn.sendMulti({t:'pong',pt:env.msg.pt},0);else conn.send({t:'pong',pt:env.msg.pt},0);}catch(e){}
+        if(conn._rtc&&conn._rtc.open)try{conn._rtc.send({t:'pong',pt:env.msg.pt});}catch(e){}
+      }
       return;
     }
     if(env.msg.t==='hello'&&!conns.has(conn))setConnStatus('친구가 접속하는 중…',true);
@@ -1273,8 +1287,12 @@ function startHostRelay(code){
   clearInterval(hostPingTimer);
   hostPingTimer=setInterval(()=>{
     if(!isHost)return;
-    for(const c of conns.keys())try{c.send({t:'hostping',pt:Date.now()},0);}catch(e){}
-  },3000);
+    const pt=Date.now();
+    for(const c of conns.keys()){
+      try{if(c.sendMulti)c.sendMulti({t:'hostping',pt},0);else c.send({t:'hostping',pt},0);}catch(e){}
+      if(c._rtc&&c._rtc.open)try{c._rtc.send({t:'hostping',pt});}catch(e){}
+    }
+  },900);
   clearInterval(hostAliveTimer);
   hostAliveTimer=setInterval(()=>{
     if(!isHost)return;
@@ -1304,6 +1322,11 @@ function guestStatusText(){
   return '방 찾는 중… 코드가 맞으면 자동으로 연결돼요 ('+left+'초)';
 }
 function guestRelaySend(msg,qos){
+  // WebRTC 직접 채널이 열려 있으면 위치/설치/핑은 그쪽으로도 보내 먼저 도착한 복사본을 쓴다.
+  // 릴레이 전송은 그대로 유지하므로 직접 연결이 끊겨도 게임은 이어진다.
+  if(rtcConn&&rtcConn.open&&(msg.t==='pos'||msg.t==='place'||msg.t==='ping'||msg.t==='hostpong')){
+    try{rtcConn.send(msg);}catch(e){}
+  }
   const payload=relayEnvelope(myGuestId,'host',msg);
   const topic=relayTopic(guestJoin?guestJoin.code:roomCode,'g');
   let sent=false;
@@ -1333,6 +1356,7 @@ function guestSettled(client){
   // 복사본만 쓰는 방식이라, 그때그때 가장 빠른 브로커 경로로 지연이 줄어든다.
   // 중복 복사본은 seq로 걸러진다.
   lastHostMsgAt=Date.now();
+  startFastRtc(guestJoin.code);
   setNetBusy(false);
   setConnStatus(wasReconnect?'다시 연결됐어요':'연결됨');
   const queued=guestOutbox;guestOutbox=[];
@@ -1362,6 +1386,51 @@ function enterGuestReconnect(reason){
   sendGuestHello();
   setConnStatus(reason||'연결이 끊겼어요. 다시 연결 중…',true);
 }
+/* WebRTC 직접 채널 (위치 전송 가속용, 릴레이와 병행).
+   열리면 위치/상태가 직접 오가 지연이 줄고, 안 열리거나 끊기면 릴레이만으로
+   그대로 동작한다. 중복 복사본은 seq/상태 번호로 걸러진다. */
+function startFastRtc(code){
+  if(isHost||typeof Peer==='undefined'||!code)return;
+  if(rtcCode===code&&(rtcConn||rtcPeer))return;
+  rtcCode=code;rtcTries=0;
+  const attempt=()=>{
+    if(isHost||intentionalLeave||rtcCode!==code)return;
+    if(rtcConn&&rtcConn.open)return;
+    if(++rtcTries>5)return;
+    try{if(rtcPeer)rtcPeer.destroy();}catch(e){}
+    rtcConn=null;
+    const schedule=()=>{
+      clearTimeout(rtcRetryTimer);
+      rtcRetryTimer=setTimeout(()=>{if(rtcCode===code&&!(rtcConn&&rtcConn.open))attempt();},6000);
+    };
+    let p;
+    try{p=new Peer(PEER_OPTS);}catch(e){schedule();return;}
+    rtcPeer=p;
+    p.on('open',()=>{
+      if(rtcPeer!==p||rtcCode!==code)return;
+      let conn;
+      try{conn=p.connect(peerId(code),{reliable:false,metadata:{gid:myGuestId,fast:1}});}
+      catch(e){schedule();return;}
+      conn.on('open',()=>{if(rtcPeer===p&&rtcCode===code)rtcConn=conn;});
+      conn.on('data',d=>{
+        if(rtcCode!==code||!d)return;
+        lastHostMsgAt=Date.now();
+        if(d.t==='state'||d.t==='pong'||d.t==='hostping')guestOnData(d);
+      });
+      const drop=()=>{if(rtcConn===conn)rtcConn=null;schedule();};
+      conn.on('close',drop);conn.on('error',drop);
+      setTimeout(()=>{if(rtcPeer===p&&!(rtcConn&&rtcConn.open))schedule();},8000);
+    });
+    p.on('error',()=>{if(rtcPeer===p)schedule();});
+    p.on('disconnected',()=>{try{if(p&&!p.destroyed)p.reconnect();}catch(e){}});
+  };
+  attempt();
+}
+function stopFastRtc(){
+  rtcCode='';rtcConn=null;clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
+  try{if(rtcPeer)rtcPeer.destroy();}catch(e){}
+  rtcPeer=null;
+}
 function startGuestTimers(){
   clearInterval(guestTimer);guestTimer=null;
   const tick=()=>{
@@ -1369,7 +1438,7 @@ function startGuestTimers(){
     const now=Date.now();
     if(guestJoin.settled){
       // 하트비트 + 방장 무응답 감지
-      if(now-(guestJoin.lastPingAt||0)>=2000){
+      if(now-(guestJoin.lastPingAt||0)>=700){
         guestJoin.lastPingAt=now;
         guestRelaySend({t:'ping',pt:now},0);
       }
@@ -1571,6 +1640,23 @@ function startPeerHost(code,keepCode,tries){
   let opened=false;
   peer.on('open',()=>{opened=true;updateHostNetStatus();});
   peer.on('connection',conn=>{
+    const meta=conn.metadata||{};
+    if(meta.fast&&meta.gid){
+      // 이미 릴레이로 참가한 게스트의 위치 가속 채널: 기존 연결에 붙인다
+      const existing=[...conns.keys()].find(k=>k._guestId===meta.gid);
+      if(existing){
+        existing._rtc=conn;
+        conn.on('data',d=>{
+          existing._lastSeen=Date.now();
+          if(d&&(d.t==='pos'||d.t==='place'||d.t==='ping'||d.t==='hostpong'))hostOnData(existing,d);
+        });
+        const drop=()=>{if(existing._rtc===conn)existing._rtc=null;};
+        conn.on('close',drop);conn.on('error',drop);
+        return;
+      }
+      try{conn.close();}catch(e){}
+      return;
+    }
     setConnStatus('친구가 접속하는 중…',true);
     conn.on('data',d=>{conn._lastSeen=Date.now();hostOnData(conn,d);});
     conn.on('close',()=>{if(conns.has(conn))markGuestOffline(conn);});
@@ -1736,6 +1822,10 @@ function hostSendAll(conn,msg,qos){
   // 릴레이 게스트에게는 브로커 전부에 같은 복사본을 보내 먼저 도착한 것을 쓰게 한다
   if(conn.sendMulti)conn.sendMulti(msg,qos);
   else try{conn.send(msg,qos);}catch(e){}
+  // WebRTC 직접 채널이 열려 있으면 상태는 그쪽으로도 보낸다 (중복은 상태 번호로 걸러짐)
+  if(conn._rtc&&conn._rtc.open&&(msg.t==='state'||msg.t==='pong'||msg.t==='hostping')){
+    try{conn._rtc.send(msg);}catch(e){}
+  }
 }
 function broadcastLobby(){
   const msg={t:'lobby',lobby,code:roomCode};
@@ -1788,9 +1878,13 @@ function hostOnData(conn,d){
     return;
   }
   if(d.t==='bye'){hostOnLeave(conn,true);return;}
-  if(d.t==='hostpong'){if(d.pt){const r=Date.now()-d.pt;if(r>0&&r<5000)netRtt=netRtt?netRtt*0.6+r*0.4:r;}return;}
+  if(d.t==='hostpong'){if(d.pt)updateRtt(Date.now()-d.pt);return;}
   if(d.t==='ping'){if(conn._offline)markGuestOnline(conn);
-    if(d.pt)try{conn.send({t:'pong',pt:d.pt},0);}catch(e){}return;}
+    if(d.pt&&d.pt>(conn._lastPingPt||0)){
+      conn._lastPingPt=d.pt;
+      try{if(conn.sendMulti)conn.sendMulti({t:'pong',pt:d.pt},0);else conn.send({t:'pong',pt:d.pt},0);}catch(e){}
+      if(conn._rtc&&conn._rtc.open)try{conn._rtc.send({t:'pong',pt:d.pt});}catch(e){}
+    }return;}
   const slot=conns.get(conn);
   if(slot==null)return;
   if(conn._offline)markGuestOnline(conn);
@@ -1839,8 +1933,11 @@ function hostOnLeave(conn,explicit,reason){
 function guestOnData(d){
   if(!d||!d.t)return;
   lastHostMsgAt=Date.now();
-  if(d.t==='hostping'){if(d.pt)try{hostConn.send({t:'hostpong',pt:d.pt},0);}catch(e){}return;}
-  if(d.t==='pong'){if(d.pt){const r=Date.now()-d.pt;if(r>0&&r<5000)netRtt=netRtt?netRtt*0.6+r*0.4:r;}return;}
+  if(d.t==='hostping'){
+    if(d.pt&&d.pt>lastHostPingPt){lastHostPingPt=d.pt;
+      try{hostConn.send({t:'hostpong',pt:d.pt},0);}catch(e){}}
+    return;}
+  if(d.t==='pong'){if(d.pt)updateRtt(Date.now()-d.pt);return;}
   if(d.t==='welcome'||d.t==='resume'){
     clearTimeout(joinTimer);
     isHost=false;mySlot=d.slot;roomCode=d.code;lobby=d.lobby;sessionRole='guest';
@@ -1949,7 +2046,8 @@ function serializeLight(){
   const s={n:++stateSeq,ts:now,w:G.winner,
     p:G.players.map(p=>[p.slot,+p.x.toFixed(3),+p.y.toFixed(3),p.dir,p.state,
       p.balloons,p.range,p.speedLv,p.offline?1:0,
-      p.state==='bubble'?Math.max(0,p.bubbleUntil-now):0,p._ackSeq||0]),
+      p.state==='bubble'?Math.max(0,p.bubbleUntil-now):0,p._ackSeq||0,
+      p.isBot?1:(p.slot===mySlot?(inputDir?1:0):(p._mv||0))]),
     b:G.balloons.map(b=>[b.id,b.gx,b.gy,b.owner,Math.max(0,b.explodeAt-now)]),
     bl:G.blasts.map(b=>[b.gx,b.gy,b.arms.up,b.arms.down,b.arms.left,b.arms.right,
       Math.max(0,b.until-now)])};
@@ -1962,7 +2060,7 @@ function serializeLight(){
 function broadcastState(force){
   if(!G||G.phase!=='game')return;
   const now=Date.now();
-  if(now-lastBcastAt<(force?10:20))return; // 초당 약 50회, 중요 이벤트는 즉시
+  if(now-lastBcastAt<(force?6:14))return; // 프레임 주기(약 60회), 중요 이벤트는 즉시
   lastBcastAt=now;
   const{state,changed}=serializeLight();
   const msg={t:'state',state};
@@ -1981,9 +2079,9 @@ function hostAcceptPos(slot,d){
   const nx=clamp(Number(d.x),HIT_R,W-HIT_R),ny=clamp(Number(d.y),HIT_R,H-HIT_R);
   if(!isFinite(nx)||!isFinite(ny))return;
   if(circleBlocked(G.grid,G.balloons,nx,ny,p.passId))return; // 벽 속 위치는 받지 않음 (다음 샘플에서 회복)
-  p.x=nx;p.y=ny;p.lastPosAt=Date.now();
+  p.x=nx;p.y=ny;p.lastPosAt=Date.now();p._mv=d.mv?1:0;
   if(DIRS[d.dir])p.dir=d.dir;
-  updateSnap(slot,p.x,p.y,d.ts,p.dir,d.seq);
+  updateSnap(slot,p.x,p.y,d.ts,p.dir,d.seq,d.mv);
   if(p.passId!=null){const b=G.balloons.find(b=>b.id===p.passId);if(!b||balloonExited(p.x,p.y,b))p.passId=null;}
 }
 function hostPlace(slot,gx,gy){
@@ -2327,8 +2425,14 @@ let lastStateN=0,lastPosSentAt=0;
    샘플의 로컬 타임라인(lt)은 송신 간격(st 차이)으로만 전진하므로
    기기 시계 차이와 도착 jitter가 표시 속도를 흔들지 않는다.
    중복/역순 도착(브로커 4곳 동시 전송)은 seq로 버린다. */
-const INTERP_MS=80; // 내 캐릭터와 반응 차이를 줄이되 jitter를 흡수할 최소 지연
-function updateSnap(slot,x,y,ts,dir,seq){
+/* 보간 지연은 jitter에 적응한다: 흔들림이 작으면 32ms까지 줄이고,
+   크면 72ms까지 늘려 꿀렁거림을 막는다. 여기에 편도 지연의 일부를
+   앞당겨 그리는 보상(lead)을 더해 상대 반응 지연을 최대한 줄인다.
+   보상은 표시 속도 상한과 감쇠 외삽 안에서만 동작해 순간이동/뒤로
+   이동이 생기지 않는다. */
+function interpMs(){return netRtt?Math.max(32,Math.min(72,32+netJitter*0.45)):45;}
+function leadMs(){return Math.max(0,Math.min(60,(netRtt/2-interpMs())*0.65));}
+function updateSnap(slot,x,y,ts,dir,seq,mv){
   const arrival=performance.now();
   let sn=snapVel[slot];
   if(!sn||!sn.buf){sn=snapVel[slot]={buf:[],lastSeq:-1,lastSt:0};}
@@ -2348,20 +2452,20 @@ function updateSnap(slot,x,y,ts,dir,seq){
     if(lt<arrival-700||lt>arrival+250)lt=arrival;
   }
   if(ts>0)sn.lastSt=ts;
-  buf.push({x,y,lt,dir:DIRS[dir]?dir:(last?last.dir:'down')});
+  buf.push({x,y,lt,dir:DIRS[dir]?dir:(last?last.dir:'down'),mv:mv==null?1:(mv?1:0)});
   while(buf.length>2&&buf[0].lt<arrival-1200)buf.shift();
 }
 function sendGuestPos(force){
   if(isHost||!hostConn||!localMe||!G||G.phase!=='game')return;
   const now=Date.now();
-  if(!force&&now-lastPosSentAt<16)return;
+  if(!force&&now-lastPosSentAt<12)return;
   lastPosSentAt=now;
   const me=G.players.find(p=>p.slot===mySlot);
   const seq=++posSeq;
   sentPosHist.set(seq,{x:localMe.x,y:localMe.y,t:now});
   if(sentPosHist.size>240){for(const k of sentPosHist.keys()){if(k<seq-180)sentPosHist.delete(k);}}
   try{hostConn.send({t:'pos',seq,ts:now,x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3),
-    dir:inputDir||lastDir},0);}catch(e){}
+    dir:inputDir||lastDir,mv:inputDir?1:0},0);}catch(e){}
 }
 function guestStart(d){
   G=deserialize(d.state);
@@ -2375,7 +2479,7 @@ function guestStart(d){
   show('game');resizeBoard();updateHud();
   requestWakeLock();
   stopTimers();
-  guestSendTimer=setInterval(()=>sendGuestPos(false),20);
+  guestSendTimer=setInterval(()=>sendGuestPos(false),16);
 }
 function guestMove(dt){
   const me=G&&G.players.find(p=>p.slot===mySlot);
@@ -2403,7 +2507,7 @@ function applyLightState(s){
   const bySlot=new Map(G.players.map(p=>[p.slot,p]));
   for(const a of s.p){
     const p=bySlot.get(a[0]);if(!p)continue;
-    updateSnap(p.slot,a[1],a[2],s.ts,a[3],s.n);
+    updateSnap(p.slot,a[1],a[2],s.ts,a[3],s.n,a[11]);
     p.x=a[1];p.y=a[2];p.dir=a[3];p.state=a[4];
     p.balloons=a[5];p.range=a[6];p.speedLv=a[7];p.offline=!!a[8];p.bubbleLeft=a[9];p.ackSeq=a[10]||0;
     if(p.state==='bubble')p._bubbleDeadline=perf+a[9];
@@ -3969,7 +4073,7 @@ function dispPos(p,dt){
   const sn=snapVel[p.slot];
   if(!sn||!sn.buf||!sn.buf.length){r.x=p.x;r.y=p.y;p._dispDir=p.dir||'down';return r;}
   const buf=sn.buf;
-  const rt=performance.now()-INTERP_MS; // 그릴 시점: 고정 지연 뒤
+  const rt=performance.now()-interpMs()+leadMs(); // 그릴 시점: 적응 지연 - 편도 보상
   let tx,ty,dir=buf[buf.length-1].dir;
   const first=buf[0],last=buf[buf.length-1];
   if(rt<=first.lt||buf.length===1){
@@ -3985,8 +4089,9 @@ function dispPos(p,dt){
       let vx=(last.x-prev.x)/span,vy=(last.y-prev.y)/span;
       const sp=Math.hypot(vx,vy),cap=speedOf(p);
       if(sp>cap){vx*=cap/sp;vy*=cap/sp;}
-      const age=Math.min((rt-last.lt)/1000,0.35);
-      const eff=0.10*(1-Math.exp(-age/0.10)); // 감쇠 외삽: 멈춤 구간에도 서서히 감속
+      const age=Math.min((rt-last.lt)/1000,0.30);
+      // 멈춘 캐릭터(mv=0)는 외삽하지 않아 지나쳐 갔다 뒤로 돌아오지 않는다
+      const eff=last.mv===0?0:0.13*(1-Math.exp(-age/0.13)); // 감쇠 외삽
       tx+=vx*eff;ty+=vy*eff;
     }
   }else{
@@ -4001,7 +4106,7 @@ function dispPos(p,dt){
   // 표시 속도 상한: 목표가 어디로 뛰든 한 프레임에 이 이상 움직이지 않는다.
   // 순간이동이 구조적으로 불가능하고, 큰 오차는 일정 속도로 따라잡는다.
   const dx=tx-r.x,dy=ty-r.y,dist=Math.hypot(dx,dy);
-  const maxStep=(speedOf(p)*1.35+0.25)*(dt||0.016);
+  const maxStep=(speedOf(p)*1.2+0.15)*(dt||0.016);
   if(dist<=maxStep){r.x=tx;r.y=ty;}
   else{r.x+=dx/dist*maxStep;r.y+=dy/dist*maxStep;}
   return r;
@@ -4069,7 +4174,7 @@ function pressBomb(){
     sendGuestPos(true);
     try{hostConn.send({t:'place',gx,gy,seq:++posSeq,ts:Date.now(),
       x:localMe?+localMe.x.toFixed(3):gx+0.5,y:localMe?+localMe.y.toFixed(3):gy+0.5,
-      dir:inputDir||lastDir});}catch(e){}
+      dir:inputDir||lastDir,mv:inputDir?1:0});}catch(e){}
   }
 }
 $('bombBtn').addEventListener('pointerdown',e=>{e.preventDefault();pressBomb();});
@@ -4119,7 +4224,7 @@ window.__ppongTest={
     bannerShown:$('netBanner').style.display!=='none',
     homeErr:$('homeErr').textContent,
     relayConnected:relayConnectedCount(),relayClients:relayClients.length,guestSettled:guestJoin?guestJoin.settled:null,outbox:guestOutbox.length,clients:relayClients.map(c=>({connected:c.connected,dead:c.dead,ws:c.ws?c.ws.readyState:null,dbg:c._dbg})),activeConnected:guestJoin&&guestJoin.activeClient?guestJoin.activeClient.connected:null,
-    soundOn,audioState:audioCtx?audioCtx.state:null,sfxCount,netRtt:Math.round(netRtt),
+    soundOn,audioState:audioCtx?audioCtx.state:null,sfxCount,netRtt:Math.round(netRtt),netJitter:Math.round(netJitter),interpMs:Math.round(interpMs()),leadMs:Math.round(leadMs()),rtcOpen:!!(rtcConn&&rtcConn.open),
     positions:G?G.players.map(p=>({slot:p.slot,x:+p.x.toFixed(3),y:+p.y.toFixed(3),state:p.state})):null,
     disp:G?G.players.map(p=>({slot:p.slot,x:renderPos[p.slot]?+renderPos[p.slot].x.toFixed(3):null,y:renderPos[p.slot]?+renderPos[p.slot].y.toFixed(3):null,face:p._dispDir||p.dir})):null,
     localMe:localMe?{x:+localMe.x.toFixed(3),y:+localMe.y.toFixed(3)}:null,
