@@ -114,10 +114,11 @@ window.__peerFallback=function(){
   #dpad .mid{left:33.3%;top:33.3%;width:33.4%;height:33.4%;border-radius:0}
   #bombBtn{width:min(32vw,126px);height:min(32vw,126px);flex:0 0 auto;border-radius:50%;border:4px solid #334155;box-shadow:0 8px 22px rgba(0,0,0,.5);background:radial-gradient(circle at 35% 30%,#bae6fd,#38bdf8 68%,#0284c7);font-size:52px;cursor:pointer;touch-action:none;border-bottom:7px solid rgba(2,132,199,.45)}
   #bombBtn:active{transform:translateY(3px)}
-  #result{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.68);border-radius:12px;z-index:5}
+  #result{position:absolute;inset:0;display:none;align-items:flex-start;justify-content:center;padding-top:18%;pointer-events:none;z-index:5}
   #result.on{display:flex}
-  #resultBox{background:#1e293b;border:4px solid #f472b6;border-radius:24px;padding:22px 26px;text-align:center;display:flex;flex-direction:column;gap:12px;max-width:88%}
+  #resultBox{background:rgba(30,41,59,.92);border:4px solid #f472b6;border-radius:24px;padding:16px 24px;text-align:center;display:flex;flex-direction:column;gap:4px;max-width:88%}
   #resultText{font-size:30px;font-weight:900;color:#f1f5f9}
+  #resultSub{font-size:14px;font-weight:700;color:#cbd5e1}
   @media (max-height:720px){
     #dpad{width:min(36vw,144px);height:min(36vw,144px)}
     #bombBtn{width:min(27vw,104px);height:min(27vw,104px);font-size:42px}
@@ -181,8 +182,7 @@ window.__peerFallback=function(){
     <canvas id="board"></canvas>
     <div id="result"><div id="resultBox">
       <div id="resultText"></div>
-      <button class="btn green" id="againBtn">다시 하기</button>
-      <button class="btn" id="toLobbyBtn">대기실로</button>
+      <div id="resultSub">대기실로 이동해요</div>
     </div></div>
   </div>
   <div id="controls">
@@ -542,7 +542,7 @@ function titleHTML(){
 }
 $('homeTitle').innerHTML=titleHTML();$('lobbyTitle').innerHTML=titleHTML();
 $('nickInput').value=localStorage.getItem('ppongName')||'';
-$('codeInput').value=(localStorage.getItem('ppongLastCode')||'').slice(0,4);
+$('codeInput').value='';localStorage.removeItem('ppongLastCode'); // 방 코드는 기억하지 않는다
 
 /* ================= 소리 (WebAudio 합성, 외부 음원 없음) ================= */
 let soundOn=localStorage.getItem('ppongSound')!=='0';
@@ -944,6 +944,7 @@ $('confirmLeave').onclick=()=>{$('confirmExit').classList.remove('on');leaveAll(
 function leaveAll(opts){
   opts=opts||{};
   intentionalLeave=true;
+  clearResultReturn();
   $('confirmExit').classList.remove('on');
   $('result').classList.remove('on');
   stopTimers();
@@ -992,7 +993,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229d';
+const APP_V='20261229e';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1405,8 +1406,8 @@ function startGuestTimers(){
         const code=guestJoin.code;
         toast('다시 연결하지 못해 방에서 나왔어요.');
         leaveAll({remote:true});
-        $('homeErr').textContent='연결이 끊겨 방에서 나왔어요. 코드 '+code+'로 다시 참가할 수 있어요.';
-        $('codeInput').value=code;
+        $('homeErr').textContent='연결이 끊겨 방에서 나왔어요. 코드를 입력해 다시 참가할 수 있어요.';
+        $('codeInput').value='';updateJoinBtnState();
       }else guestJoinFail('timeout');
     }
   };
@@ -1545,7 +1546,6 @@ function startHost(code,restoredLobby,restoredG,keepCode){
     mapSel:'random',botFill:true};
   if(!lobby.players[0])lobby.players[0]={name:myName,char:'random',color:COLORS[0]};
   G=restoredG||null;
-  localStorage.setItem('ppongLastCode',code);
   $('homeErr').textContent='';
   if(G&&G.phase==='game'){
     optimistic=[];renderPos={};
@@ -1607,7 +1607,6 @@ function startJoin(code,opts){
   myName=getName();
   code=cleanCode(code);
   if(code.length!==4){$('homeErr').textContent='방 코드 4자리를 입력해주세요.';return;}
-  localStorage.setItem('ppongLastCode',code);
   intentionalLeave=false;sessionRole='guest';
   setNetBusy(true);
   startGuestRelay(code,{reconnect:!!opts.restore,onFail:(kind)=>{
@@ -1819,10 +1818,18 @@ function hostOnLeave(conn,explicit,reason){
       name:lobby.players[slot].name,char:lobby.players[slot].char,
       color:lobby.players[slot].color,until:Date.now()+60000});
   }
-  if(G&&G.phase==='game'&&G.players[slot]){
-    const p=G.players[slot];
-    if(p.state!=='dead'){p.state='dead';p.left=true;sfxDead(slot);}
-    if(lobby.players[slot])lobby.players[slot].offline=false;
+  if(G&&G.phase==='game'){
+    const p=G.players.find(p=>p.slot===slot);
+    if(p&&p.state!=='dead'){p.state='dead';p.left=true;sfxDead(slot);}
+    // 나간 사람은 게임이 끝나 대기실로 돌아가도 다시 나타나지 않는다.
+    // 끊김 유예 초과(grace)는 캐릭터/색상만 보관해 나중에 새로 참가할 때 복원한다.
+    if(reason==='grace'&&conn._guestId&&lobby.players[slot]){
+      lobbyTombstones.set(conn._guestId,{
+        name:lobby.players[slot].name,char:lobby.players[slot].char,
+        color:lobby.players[slot].color,until:Date.now()+60000});
+    }
+    lobby.players[slot]=null;
+    broadcastLobby();
     checkWinner();broadcastState();
   }else{
     lobby.players[slot]=null;broadcastLobby();renderLobby();
@@ -1845,6 +1852,7 @@ function guestOnData(d){
       guestStart({state:d.state});
       setConnStatus('다시 연결됐어요');
     }else{
+      resetGameView();
       show('lobby');renderLobby();
       setConnStatus('연결됨');
     }
@@ -1856,14 +1864,14 @@ function guestOnData(d){
   }else if(d.t==='lobby'){
     lobby=d.lobby;roomCode=d.code;
     saveGuestSession();
-    if(!G||G.phase!=='game'){show('lobby');renderLobby();}
+    if(!G||G.phase!=='game'||G.winner!=null)enterLobbyFromGame(d);
   }else if(d.t==='start'){
     guestStart(d);
     saveGuestSession();
   }else if(d.t==='state'){
     guestState(d);
   }else if(d.t==='tolobby'){
-    G=null;stopTimers();show('lobby');renderLobby();saveGuestSession();
+    enterLobbyFromGame(d);
   }
 }
 
@@ -1908,6 +1916,7 @@ function startGame(){
   const themeIdx=lobby.mapSel==='random'?rnd(THEMES.length):Number(lobby.mapSel);
   G={phase:'game',themeIdx,grid:genMap(themeIdx),items:{},balloons:[],blasts:[],
      players,winner:null,total:players.length,nextBalloonId:1,hitDone:new Set()};
+  clearResultReturn();resultShownFor=null;resultSoundFor=null;
   optimistic=[];renderPos={};snapVel={};lastSentGridKey='';lastSentItemsKey='';
   for(const p of players)renderPos[p.slot]={x:p.x,y:p.y};
   const msg={t:'start',state:serialize()};
@@ -1953,7 +1962,7 @@ function serializeLight(){
 function broadcastState(force){
   if(!G||G.phase!=='game')return;
   const now=Date.now();
-  if(now-lastBcastAt<(force?14:30))return; // 초당 약 30회, 중요 이벤트는 즉시
+  if(now-lastBcastAt<(force?10:20))return; // 초당 약 50회, 중요 이벤트는 즉시
   lastBcastAt=now;
   const{state,changed}=serializeLight();
   const msg={t:'state',state};
@@ -2318,7 +2327,7 @@ let lastStateN=0,lastPosSentAt=0;
    샘플의 로컬 타임라인(lt)은 송신 간격(st 차이)으로만 전진하므로
    기기 시계 차이와 도착 jitter가 표시 속도를 흔들지 않는다.
    중복/역순 도착(브로커 4곳 동시 전송)은 seq로 버린다. */
-const INTERP_MS=150;
+const INTERP_MS=80; // 내 캐릭터와 반응 차이를 줄이되 jitter를 흡수할 최소 지연
 function updateSnap(slot,x,y,ts,dir,seq){
   const arrival=performance.now();
   let sn=snapVel[slot];
@@ -2345,7 +2354,7 @@ function updateSnap(slot,x,y,ts,dir,seq){
 function sendGuestPos(force){
   if(isHost||!hostConn||!localMe||!G||G.phase!=='game')return;
   const now=Date.now();
-  if(!force&&now-lastPosSentAt<28)return;
+  if(!force&&now-lastPosSentAt<16)return;
   lastPosSentAt=now;
   const me=G.players.find(p=>p.slot===mySlot);
   const seq=++posSeq;
@@ -2356,6 +2365,7 @@ function sendGuestPos(force){
 }
 function guestStart(d){
   G=deserialize(d.state);
+  clearResultReturn();resultShownFor=null;resultSoundFor=null;
   optimistic=[];renderPos={};snapVel={};localHist=[];lastStateN=0;sentPosHist.clear();lastAckChecked=0;
   guestSnapshotPrev();
   for(const p of G.players){renderPos[p.slot]={x:p.x,y:p.y};updateSnap(p.slot,p.x,p.y,d.state.ts,p.dir,null);}
@@ -2365,7 +2375,7 @@ function guestStart(d){
   show('game');resizeBoard();updateHud();
   requestWakeLock();
   stopTimers();
-  guestSendTimer=setInterval(()=>sendGuestPos(false),33);
+  guestSendTimer=setInterval(()=>sendGuestPos(false),20);
 }
 function guestMove(dt){
   const me=G&&G.players.find(p=>p.slot===mySlot);
@@ -2471,32 +2481,65 @@ function viewBalloons(){
 
 /* ================= 결과 ================= */
 let resultSoundFor=null;
+let resultReturnTimer=null,resultShownFor=null;
+const RESULT_SHOW_MS=2200;      // 결과 잠깐 보여준 뒤 전원 대기실로 자동 이동
+const RESULT_GUEST_FALLBACK_MS=6000; // 방장 이동 신호를 놓쳤을 때 게스트 자체 이동
+function clearResultReturn(){
+  if(resultReturnTimer){clearTimeout(resultReturnTimer);resultReturnTimer=null;}
+}
+function resetGameView(){
+  clearResultReturn();
+  $('result').classList.remove('on');
+  stopTimers();
+  G=null;resultSoundFor=null;resultShownFor=null;
+  optimistic=[];renderPos={};snapVel={};localMe=null;inputDir=null;guestPrev=null;
+}
+function returnToLobbyHost(){
+  if(!isHost)return;
+  clearResultReturn();
+  // 게임 중 나간 사람은 대기실에 남기지 않는다. 끊긴 사람은 슬롯을 유지해
+  // 재연결하면 같은 자리로 돌아오고, 대기실 타임아웃이 지나면 슬롯이 비워진다.
+  if(G)for(const p of G.players)if(!p.isBot&&p.left)lobby.players[p.slot]=null;
+  for(const [conn,slot] of conns.entries()){
+    if(lobby.players[slot])lobby.players[slot].offline=!!conn._offline;
+  }
+  resetGameView();
+  const msg={t:'tolobby',lobby,code:roomCode};
+  for(const c of conns.keys())hostSendAll(c,msg,1);
+  show('lobby');renderLobby();
+  broadcastLobby();publishPresence();saveHostSession();updateHostNetStatus();
+}
+function enterLobbyFromGame(d){
+  if(d&&d.lobby)lobby=d.lobby;
+  if(d&&d.code)roomCode=d.code;
+  resetGameView();
+  show('lobby');renderLobby();saveGuestSession();
+  setConnStatus('연결됨');
+}
 function showResult(){
   if(!G||G.winner==null)return;
-  if(resultSoundFor!==G.winner+':'+(G.players.length)){
-    resultSoundFor=G.winner+':'+(G.players.length);
+  const key=G.winner+':'+G.players.length+':'+G.players.map(p=>p.slot).join(',');
+  if(resultSoundFor!==key){
+    resultSoundFor=key;
     if(G.winner===mySlot)sfxWin();
   }
   const w=G.players.find(p=>p.slot===G.winner);
   $('resultText').textContent=G.winner===-1?'무승부!':(w?('🏆 '+w.name+' 승리!'):'게임 종료');
-  $('againBtn').disabled=!isHost;
-  $('againBtn').textContent=isHost?'다시 하기':'방장 대기 중';
-  $('toLobbyBtn').textContent=isHost?'대기실로':'나가기';
   $('result').classList.add('on');
   updateHud();
-}
-$('againBtn').onclick=()=>{
-  if(!isHost)return;
-  $('result').classList.remove('on');startGame();
-};
-$('toLobbyBtn').onclick=()=>{
-  $('result').classList.remove('on');
+  if(resultShownFor===key)return; // 상태가 반복 도착해도 이동 타이머를 미루지 않는다
+  resultShownFor=key;
+  clearResultReturn();
   if(isHost){
-    stopTimers();G=null;resultSoundFor=null;
-    for(const c of conns.keys())hostSendAll(c,{t:'tolobby'});
-    show('lobby');renderLobby();publishPresence();saveHostSession();updateHostNetStatus();
-  }else leaveAll();
-};
+    resultReturnTimer=setTimeout(()=>{resultReturnTimer=null;returnToLobbyHost();},RESULT_SHOW_MS);
+  }else{
+    // 보통은 방장의 tolobby 신호로 이동하고, 신호를 놓친 경우에만 자체 이동한다
+    resultReturnTimer=setTimeout(()=>{
+      resultReturnTimer=null;
+      if(G&&G.winner!=null&&!isHost)enterLobbyFromGame(null);
+    },RESULT_GUEST_FALLBACK_MS);
+  }
+}
 
 /* ================= 렌더링 ================= */
 const cv=$('board');let ctx=cv.getContext('2d');
@@ -3934,13 +3977,16 @@ function dispPos(p,dt){
   }else if(rt>=last.lt){
     // 최신 샘플보다 앞: 마지막 속도로 감쇠 외삽한다 (급정지/과속 방지).
     tx=last.x;ty=last.y;
-    const prev=buf[buf.length-2],span=(last.lt-prev.lt)/1000;
+    // 속도는 최근 약 50ms 구간으로 추정해 샘플 간격이 짧아도 출렁이지 않게 한다
+    let prev=buf[buf.length-2];
+    for(let i=buf.length-2;i>=0;i--){prev=buf[i];if(last.lt-prev.lt>=50)break;}
+    const span=(last.lt-prev.lt)/1000;
     if(span>0.005){
       let vx=(last.x-prev.x)/span,vy=(last.y-prev.y)/span;
       const sp=Math.hypot(vx,vy),cap=speedOf(p);
       if(sp>cap){vx*=cap/sp;vy*=cap/sp;}
       const age=Math.min((rt-last.lt)/1000,0.35);
-      const eff=0.12*(1-Math.exp(-age/0.12)); // 감쇠 외삽: 멈춤 구간에도 서서히 감속
+      const eff=0.10*(1-Math.exp(-age/0.10)); // 감쇠 외삽: 멈춤 구간에도 서서히 감속
       tx+=vx*eff;ty+=vy*eff;
     }
   }else{
@@ -4055,7 +4101,6 @@ document.addEventListener('touchmove',e=>{if($('game').classList.contains('on'))
   }else if(guest){
     myName=guest.name||getName();
     $('nickInput').value=myName;
-    $('codeInput').value=guest.code;
     mySlot=(typeof guest.slot==='number')?guest.slot:-1;
     roomCode=guest.code;
     $('homeErr').textContent='이전 방('+guest.code+')으로 다시 연결 중…';
