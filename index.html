@@ -1156,7 +1156,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229h';
+const APP_V='20261229i';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -3770,19 +3770,24 @@ function drawBalloon(b,now){
 }
 function drawBlast(bl,now){
   const cx=(bl.gx+0.5)*tile,cy=(bl.gy+0.5)*tile,s=tile;
-  // 끝 칸 가장자리까지 일자로 쭉 이어지고, 동그란 공 없이 자연스럽게 끝난다
-  const ends=[];
-  if(bl.arms.up)ends.push([cx,cy-(bl.arms.up+0.42)*s,0,-1]);
-  if(bl.arms.down)ends.push([cx,cy+(bl.arms.down+0.42)*s,0,1]);
-  if(bl.arms.left)ends.push([cx-(bl.arms.left+0.42)*s,cy,-1,0]);
-  if(bl.arms.right)ends.push([cx+(bl.arms.right+0.42)*s,cy,1,0]);
-  ctx.lineCap='round';
+  // 끝은 마지막 칸의 경계에 딱 맞춘다. 라운드 캡 반지름만큼 끝점을
+  // 안쪽으로 당겨, 겹마다 둥근 끝이 같은 경계에서 마무리되게 한다.
+  // (동그란 공이 따로 붙은 모양이 아니라 물줄기 자체가 둥글게 끝난다)
+  const arms=[];
+  if(bl.arms.up)arms.push([0,-1,bl.arms.up]);
+  if(bl.arms.down)arms.push([0,1,bl.arms.down]);
+  if(bl.arms.left)arms.push([-1,0,bl.arms.left]);
+  if(bl.arms.right)arms.push([1,0,bl.arms.right]);
+  ctx.lineCap='round';ctx.lineJoin='round';
   const passes=[[s*0.8,'rgba(2,132,199,.55)'],[s*0.62,'rgba(14,165,233,.85)'],
                 [s*0.42,'rgba(125,211,252,.95)'],[s*0.2,'rgba(255,255,255,.98)']];
   for(const[w,col]of passes){
     ctx.strokeStyle=col;ctx.lineWidth=w;
     ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx,cy);ctx.stroke();
-    for(const e of ends){ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(e[0],e[1]);ctx.stroke();}
+    for(const[dx,dy,len]of arms){
+      const tip=(len+0.5)*s-w/2; // 라운드 캡 끝 = 마지막 칸 경계
+      ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+dx*tip,cy+dy*tip);ctx.stroke();
+    }
   }
   // 중심 거품
   ctx.fillStyle='rgba(255,255,255,.95)';
