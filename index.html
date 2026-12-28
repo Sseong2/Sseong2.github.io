@@ -32,7 +32,7 @@ window.__peerFallback=function(){
   .btn{border:none;border-bottom:5px solid rgba(0,0,0,.18);border-radius:17px;padding:14px;font-size:19px;font-weight:900;cursor:pointer;color:#fff;background:#38bdf8;font-family:inherit}
   .btn:active{transform:translateY(2px);border-bottom-width:3px}
   .btn.pink{background:#f472b6}.btn.green{background:#22c55e}.btn.gray{background:#94a3b8}
-  .btn:disabled{opacity:.55}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
   .err{min-height:22px;text-align:center;color:#e11d48;font-weight:800;font-size:15px}
   /* 대기실: 밝은 파스텔 + 흰 카드로 가독성 확보 */
   #lobby{gap:6px;background:radial-gradient(circle at 8% 8%,rgba(255,255,255,.95) 0 20px,transparent 21px),radial-gradient(circle at 94% 18%,rgba(186,230,253,.8) 0 16px,transparent 17px),radial-gradient(circle at 88% 92%,rgba(251,207,232,.85) 0 28px,transparent 29px),radial-gradient(circle at 6% 92%,rgba(187,247,208,.85) 0 18px,transparent 19px),linear-gradient(165deg,#fff1f2 0%,#e0f2fe 55%,#ecfccb 100%)}
@@ -993,7 +993,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229b';
+const APP_V='20261229c';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -1002,9 +1002,14 @@ const PEER_OPTS={debug:0,config:{iceServers:[
 ]}};
 let netBusy=false,reconnectTimer=null;
 function setNetStatus(t){const el=$('netStatus');if(el)el.textContent=t||'';}
+function updateJoinBtnState(){
+  const code=String($('codeInput').value||'').replace(/[^a-zA-Z0-9]/g,'');
+  $('joinBtn').disabled=netBusy||code.length!==4;
+}
 function setNetBusy(b){
   netBusy=b;
-  $('createBtn').disabled=b;$('joinBtn').disabled=b;
+  $('createBtn').disabled=b;
+  updateJoinBtnState();
 }
 function peerReady(){
   if(typeof Peer!=='undefined')return true;
@@ -1616,16 +1621,13 @@ function startJoin(code,opts){
   }});
 }
 $('joinBtn').onclick=()=>startJoin($('codeInput').value);
-let autoJoinTimer=null;
 $('codeInput').addEventListener('input',e=>{
   const cleaned=cleanCode(e.target.value);
   if(e.target.value!==cleaned)e.target.value=cleaned;
-  clearTimeout(autoJoinTimer);
-  if(cleaned.length===4&&!netBusy){
-    // 4자리가 채워지면 버튼을 누르지 않아도 바로 참가 시도
-    autoJoinTimer=setTimeout(()=>{if(cleanCode($('codeInput').value).length===4)startJoin(cleaned);},350);
-  }
+  // 입력만으로는 연결하지 않는다. 참가 버튼(또는 Enter)을 눌러야 참가 시도.
+  updateJoinBtnState();
 });
+updateJoinBtnState();
 $('codeInput').addEventListener('paste',()=>{
   setTimeout(()=>{
     $('codeInput').value=cleanCode($('codeInput').value);
