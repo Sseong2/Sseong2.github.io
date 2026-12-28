@@ -909,21 +909,10 @@ function hostTick(dt,nowMs){
   const due=G.balloons.filter(b=>now>=b.explodeAt);
   if(due.length)explodeChain(due,now);
   G.blasts=G.blasts.filter(b=>now<b.until);
-  // 피격/아이템/버블
+  // 아이템/버블 (피격 판정은 폭발 순간에만 explodeChain에서 한다.
+  // 폭발 뒤 남아 있는 물줄기 칸으로 새로 들어가도 갇히지 않는다)
   for(const p of G.players){
     if(p.state==='alive'){
-      for(const bl of G.blasts){
-        if(now>=bl.until)continue;
-        if(bl.hitSlots.has(p.slot))continue;
-        if(now<p.graceUntil)continue;
-        for(const c of bl.cells){
-          if(Math.abs(p.x-(c.x+0.5))<0.42&&Math.abs(p.y-(c.y+0.5))<0.42){
-            p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;bl.hitSlots.add(p.slot);
-            break;
-          }
-        }
-        if(p.state!=='alive')break;
-      }
       if(p.state==='alive'){
         const k=key(Math.floor(p.x),Math.floor(p.y));
         if(G.items[k]){applyItem(p,G.items[k]);delete G.items[k];}
@@ -956,6 +945,17 @@ function explodeChain(due,now){
       if(Math.random()<ITEM_RATE)G.items[key(bx.x,bx.y)]=['balloon','range','speed'][rnd(3)];
     }
     G.blasts.push({gx:b.gx,gy:b.gy,cells,arms,until:now+BLAST_MS,hitSlots:new Set()});
+    // 피격은 폭발 순간의 위치로만 판정: 그때 물줄기 범위에 있던 캐릭터만 갇힌다.
+    // 상자가 부서진 칸으로 폭발 뒤에 진입하는 경우는 안전하다.
+    for(const p of G.players){
+      if(p.state!=='alive'||now<p.graceUntil)continue;
+      for(const c of cells){
+        if(Math.abs(p.x-(c.x+0.5))<0.42&&Math.abs(p.y-(c.y+0.5))<0.42){
+          p.state='bubble';p.bubbleUntil=now+BUBBLE_MS;
+          break;
+        }
+      }
+    }
     for(const ob of G.balloons){
       if(!done.has(ob.id)&&cells.some(c=>c.x===ob.gx&&c.y===ob.gy))queue.push(ob);
     }
