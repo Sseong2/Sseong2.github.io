@@ -775,33 +775,56 @@ function setConnStatus(text,sticky){
 function charFaceSVG(k,color){
   const c=CHARS[k];
   // 캐릭터 본체 색은 고른 색 자체다. 귀/무늬는 같은 색의 진한 톤, 주둥이는 연한 톤.
+  // 게임 화면과 같은 3D 비율: 달걀형 머리+몸통, 발이 아래에 분명히 보인다.
+  // 머리 위 동그란 원 표시(링/배지)는 없다.
   const fur=validColor(color)?color:c.fur;
   const ear=validColor(color)?shade(color,-0.38):c.ear;
+  const deep=validColor(color)?shade(color,-0.52):'#7c4a21';
+  const light=validColor(color)?shade(color,0.72):'#fff7ed';
   const muzzleC=validColor(color)?shade(color,0.74):'#fff7ed';
   if(k==='random')return '<svg viewBox="0 0 64 64"><rect x="10" y="10" width="44" height="44" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/><circle cx="23" cy="23" r="5" fill="#ef4444"/><circle cx="41" cy="23" r="5" fill="#3b82f6"/><circle cx="32" cy="32" r="5" fill="#eab308"/><circle cx="23" cy="41" r="5" fill="#22c55e"/><circle cx="41" cy="41" r="5" fill="#a855f7"/></svg>';
+  const gid='cg'+k+String(fur).replace(/[^a-z0-9]/gi,'');
   let ears='',extra='',muzzle='';
   if(k==='cat'){
-    ears='<path d="M14 26 L16 6 L30 16 Z" fill="'+ear+'"/><path d="M50 26 L48 6 L34 16 Z" fill="'+ear+'"/><path d="M18 21 L19 12 L26 17 Z" fill="#fbcfe8"/><path d="M46 21 L45 12 L38 17 Z" fill="#fbcfe8"/>';
-    extra='<path d="M26 10 L27 18 M32 9 L32 17 M38 10 L37 18" stroke="'+ear+'" stroke-width="3" stroke-linecap="round"/>';
-    muzzle='<ellipse cx="32" cy="44" rx="11" ry="8" fill="'+muzzleC+'"/><path d="M28 39 L36 39 L32 45 Z" fill="#ec407a"/><path d="M12 40 L22 42 M12 48 L22 46 M52 40 L42 42 M52 48 L42 46" stroke="rgba(30,41,59,.55)" stroke-width="2" stroke-linecap="round"/>';
+    ears='<path d="M19 17 L21 3 L30 11 Z" fill="'+ear+'"/><path d="M45 17 L43 3 L34 11 Z" fill="'+ear+'"/><path d="M21.5 14 L22.5 7.5 L27 11.5 Z" fill="'+light+'"/><path d="M42.5 14 L41.5 7.5 L37 11.5 Z" fill="'+light+'"/>';
+    extra='<path d="M27 8.5 L27.6 14 M32 8 L32 13.5 M37 8.5 L36.4 14" stroke="'+ear+'" stroke-width="2.2" stroke-linecap="round"/>';
+    muzzle='<ellipse cx="32" cy="31.5" rx="7.5" ry="5.8" fill="'+muzzleC+'"/><path d="M29.2 28.6 L34.8 28.6 L32 32.4 Z" fill="#ec407a"/><path d="M16 29 L24 30.2 M16 34 L24 33 M48 29 L40 30.2 M48 34 L40 33" stroke="rgba(30,41,59,.55)" stroke-width="1.5" stroke-linecap="round"/>';
   }else if(k==='dog'){
-    ears='<ellipse cx="10" cy="34" rx="8" ry="18" fill="'+ear+'" transform="rotate(14 10 34)"/><ellipse cx="54" cy="34" rx="8" ry="18" fill="'+ear+'" transform="rotate(-14 54 34)"/>';
-    extra='<ellipse cx="43" cy="20" rx="10" ry="8" fill="'+ear+'" opacity=".55"/>';
-    muzzle='<ellipse cx="32" cy="44" rx="13" ry="10" fill="'+muzzleC+'"/><ellipse cx="32" cy="39" rx="6" ry="4.5" fill="#3f2a1d"/><path d="M32 44 L32 48 M32 48 Q26 53 22 48 M32 48 Q38 53 42 48" stroke="#3f2a1d" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
+    ears='<ellipse cx="16.5" cy="22" rx="5" ry="11.5" fill="'+ear+'" transform="rotate(14 16.5 22)"/><ellipse cx="47.5" cy="22" rx="5" ry="11.5" fill="'+ear+'" transform="rotate(-14 47.5 22)"/><ellipse cx="17.5" cy="19" rx="2" ry="7" fill="rgba(255,255,255,.3)" transform="rotate(14 17.5 19)"/><ellipse cx="46.5" cy="19" rx="2" ry="7" fill="rgba(255,255,255,.3)" transform="rotate(-14 46.5 19)"/>';
+    extra='<ellipse cx="39.5" cy="13.5" rx="6.5" ry="5" fill="'+ear+'" opacity=".55"/>';
+    muzzle='<ellipse cx="32" cy="31.5" rx="8.5" ry="6.5" fill="'+muzzleC+'"/><ellipse cx="32" cy="28.2" rx="4" ry="3" fill="#3f2a1d"/><ellipse cx="30.8" cy="27.2" rx="1.3" ry=".9" fill="rgba(255,255,255,.8)"/><path d="M32 31.2 L32 34 M32 34 Q28 37 25.5 34 M32 34 Q36 37 38.5 34" stroke="#3f2a1d" stroke-width="1.7" fill="none" stroke-linecap="round"/>';
   }else if(k==='cow'){
-    ears='<path d="M16 18 Q6 12 8 4" stroke="#e7d8b7" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M48 18 Q58 12 56 4" stroke="#e7d8b7" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse cx="9" cy="30" rx="8" ry="5" fill="'+ear+'" transform="rotate(35 9 30)"/><ellipse cx="55" cy="30" rx="8" ry="5" fill="'+ear+'" transform="rotate(-35 55 30)"/>';
-    extra='<ellipse cx="44" cy="20" rx="10" ry="8" fill="'+(validColor(color)?shade(color,-0.4):'#8d6e63')+'"/><ellipse cx="32" cy="12" rx="11" ry="6" fill="'+(validColor(color)?shade(color,-0.25):'#a1887f')+'"/>';
-    muzzle='<ellipse cx="32" cy="46" rx="15" ry="10" fill="'+(validColor(color)?shade(color,0.55):'#f9c6d8')+'"/><ellipse cx="26" cy="45" rx="2.6" ry="3.6" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/><ellipse cx="38" cy="45" rx="2.6" ry="3.6" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/>';
+    ears='<path d="M21 13 Q13 9 14.5 3" stroke="#e7d8b7" stroke-width="4.5" fill="none" stroke-linecap="round"/><path d="M43 13 Q51 9 49.5 3" stroke="#e7d8b7" stroke-width="4.5" fill="none" stroke-linecap="round"/><ellipse cx="15" cy="20" rx="5" ry="3" fill="'+ear+'" transform="rotate(35 15 20)"/><ellipse cx="49" cy="20" rx="5" ry="3" fill="'+ear+'" transform="rotate(-35 49 20)"/>';
+    extra='<ellipse cx="40" cy="13.5" rx="6" ry="4.8" fill="'+(validColor(color)?shade(color,-0.4):'#8d6e63')+'"/><ellipse cx="32" cy="9" rx="7" ry="3.8" fill="'+(validColor(color)?shade(color,-0.25):'#a1887f')+'"/>';
+    muzzle='<ellipse cx="32" cy="32.5" rx="9.5" ry="6.5" fill="'+(validColor(color)?shade(color,0.55):'#f9c6d8')+'"/><ellipse cx="28" cy="31.8" rx="1.7" ry="2.4" fill="'+deep+'"/><ellipse cx="36" cy="31.8" rx="1.7" ry="2.4" fill="'+deep+'"/>';
   }else{ /* pig: 접힌 귀 + 돼지코 */
-    ears='<path d="M13 24 Q8 6 24 9 Q28 17 21 25 Z" fill="'+ear+'"/><path d="M51 24 Q56 6 40 9 Q36 17 43 25 Z" fill="'+ear+'"/><path d="M16 20 Q14 12 22 12 Q23 17 19 21 Z" fill="#fbcfe8"/><path d="M48 20 Q50 12 42 12 Q41 17 45 21 Z" fill="#fbcfe8"/>';
-    extra='<path d="M27 11 Q32 5 37 11" stroke="'+ear+'" stroke-width="3" fill="none" stroke-linecap="round"/>';
-    muzzle='<ellipse cx="32" cy="44" rx="13" ry="9.5" fill="'+(validColor(color)?shade(color,0.45):'#f9c6d8')+'" stroke="'+ear+'" stroke-width="2.4"/><ellipse cx="27.5" cy="44" rx="2.4" ry="3.4" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/><ellipse cx="36.5" cy="44" rx="2.4" ry="3.4" fill="'+(validColor(color)?shade(color,-0.45):'#be185d')+'"/>';
+    ears='<path d="M18 16 Q15 4 26 6 Q29 12 23 17 Z" fill="'+ear+'"/><path d="M46 16 Q49 4 38 6 Q35 12 41 17 Z" fill="'+ear+'"/><path d="M20 13.5 Q19 8 24.5 8.5 Q25 11.5 22.5 14 Z" fill="'+light+'"/><path d="M44 13.5 Q45 8 39.5 8.5 Q39 11.5 41.5 14 Z" fill="'+light+'"/>';
+    extra='<path d="M28.5 7.5 Q32 3.5 35.5 7.5" stroke="'+ear+'" stroke-width="2.2" fill="none" stroke-linecap="round"/>';
+    muzzle='<ellipse cx="32" cy="31.5" rx="8.2" ry="6.2" fill="'+(validColor(color)?shade(color,0.45):'#f9c6d8')+'" stroke="'+ear+'" stroke-width="1.8"/><ellipse cx="29" cy="31.5" rx="1.6" ry="2.3" fill="'+deep+'"/><ellipse cx="35" cy="31.5" rx="1.6" ry="2.3" fill="'+deep+'"/>';
   }
-  return '<svg viewBox="0 0 64 64">'+ears+'<circle cx="32" cy="34" r="24" fill="'+fur+'" stroke="rgba(120,72,20,.28)" stroke-width="3"/>'+extra
-    +'<ellipse cx="17" cy="41" rx="5" ry="3" fill="rgba(244,114,182,.55)"/><ellipse cx="47" cy="41" rx="5" ry="3" fill="rgba(244,114,182,.55)"/>'
-    +'<ellipse cx="23" cy="32" rx="4" ry="5" fill="#fff"/><ellipse cx="41" cy="32" rx="4" ry="5" fill="#fff"/>'
-    +'<ellipse cx="23" cy="33" rx="2.4" ry="3.4" fill="#1e293b"/><ellipse cx="41" cy="33" rx="2.4" ry="3.4" fill="#1e293b"/>'
-    +'<circle cx="22" cy="30.5" r="1.1" fill="#fff"/><circle cx="40" cy="30.5" r="1.1" fill="#fff"/>'+muzzle+'</svg>';
+  const defs='<defs>'
+    +'<radialGradient id="'+gid+'h" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="'+shade(fur,0.6)+'"/><stop offset=".38" stop-color="'+shade(fur,0.22)+'"/><stop offset=".72" stop-color="'+fur+'"/><stop offset="1" stop-color="'+ear+'"/></radialGradient>'
+    +'<radialGradient id="'+gid+'b" cx="38%" cy="28%" r="85%"><stop offset="0" stop-color="'+shade(fur,0.52)+'"/><stop offset=".4" stop-color="'+shade(fur,0.16)+'"/><stop offset=".75" stop-color="'+fur+'"/><stop offset="1" stop-color="'+ear+'"/></radialGradient>'
+    +'</defs>';
+  // 팔+다리+발 (몸 뒤/아래)
+  const limbs='<path d="M22 44 L16.5 50" stroke="'+deep+'" stroke-width="6" stroke-linecap="round"/><path d="M42 44 L47.5 50" stroke="'+deep+'" stroke-width="6" stroke-linecap="round"/>'
+    +'<path d="M22 44 L16.5 50" stroke="'+fur+'" stroke-width="4.4" stroke-linecap="round"/><path d="M42 44 L47.5 50" stroke="'+fur+'" stroke-width="4.4" stroke-linecap="round"/>'
+    +'<rect x="22.5" y="50" width="6.5" height="7" rx="2.5" fill="'+ear+'"/><rect x="35" y="50" width="6.5" height="7" rx="2.5" fill="'+ear+'"/>'
+    +'<ellipse cx="25.5" cy="58.5" rx="6.8" ry="3.4" fill="url(#'+gid+'b)" stroke="rgba(35,24,14,.85)" stroke-width="1.4"/>'
+    +'<ellipse cx="38.5" cy="58.5" rx="6.8" ry="3.4" fill="url(#'+gid+'b)" stroke="rgba(35,24,14,.85)" stroke-width="1.4"/>'
+    +'<ellipse cx="25.5" cy="59.8" rx="4" ry="1.6" fill="'+light+'"/><ellipse cx="38.5" cy="59.8" rx="4" ry="1.6" fill="'+light+'"/>';
+  const body='<path d="M32 36 C39 36 43.5 41 43.5 47 C43.5 53.5 38.5 56.5 32 56.5 C25.5 56.5 20.5 53.5 20.5 47 C20.5 41 25 36 32 36 Z" fill="url(#'+gid+'b)" stroke="rgba(35,24,14,.85)" stroke-width="1.8"/>'
+    +'<ellipse cx="32" cy="48.5" rx="6.8" ry="7" fill="'+light+'"/>'
+    +'<ellipse cx="25.5" cy="42" rx="2.2" ry="4.5" fill="rgba(255,255,255,.35)" transform="rotate(14 25.5 42)"/>';
+  // 머리: 달걀형 (원형 링 없음) + 옆면 음영 + 빛 띠
+  const head='<path d="M32 7.5 C40.5 7.5 46.5 14 46.5 22 C46.5 31 40 37.5 32 37.5 C24 37.5 17.5 31 17.5 22 C17.5 14 23.5 7.5 32 7.5 Z" fill="url(#'+gid+'h)" stroke="rgba(35,24,14,.85)" stroke-width="2"/>'
+    +'<path d="M40 10 C44.5 13 46.5 17.5 46.5 22 C46.5 29 42.5 34.5 37 36.8 C41 32 42.5 26 42.5 20.5 C42.5 16 41.5 12.5 40 10 Z" fill="rgba(0,0,0,.16)"/>'
+    +'<ellipse cx="25.5" cy="13.5" rx="5" ry="2.4" fill="rgba(255,255,255,.45)" transform="rotate(-28 25.5 13.5)"/>';
+  const face='<ellipse cx="22.5" cy="28.5" rx="3" ry="1.8" fill="rgba(244,114,182,.5)"/><ellipse cx="41.5" cy="28.5" rx="3" ry="1.8" fill="rgba(244,114,182,.5)"/>'
+    +'<ellipse cx="26.5" cy="22.5" rx="2.5" ry="3.2" fill="#fff"/><ellipse cx="37.5" cy="22.5" rx="2.5" ry="3.2" fill="#fff"/>'
+    +'<ellipse cx="26.5" cy="23.1" rx="1.5" ry="2.2" fill="#1e293b"/><ellipse cx="37.5" cy="23.1" rx="1.5" ry="2.2" fill="#1e293b"/>'
+    +'<ellipse cx="25.8" cy="21.6" rx=".7" ry=".9" fill="#fff"/><ellipse cx="36.8" cy="21.6" rx=".7" ry=".9" fill="#fff"/>';
+  return '<svg viewBox="0 0 64 64">'+defs+limbs+body+ears+head+extra+face+muzzle+'</svg>';
 }
 
 
@@ -1158,7 +1181,7 @@ function getName(){
   const n=$('nickInput').value.trim()||'플레이어';
   localStorage.setItem('ppongName',n);return n.slice(0,8);
 }
-const APP_V='20261229k';
+const APP_V='20261229l';
 const PEER_OPTS={debug:0,config:{iceServers:[
   {urls:'stun:stun.l.google.com:19302'},
   {urls:'stun:stun1.l.google.com:19302'},
@@ -3951,356 +3974,393 @@ function drawItem(type,x,y,now){
   ctx.restore();
 }
 
-/* ---- 캐릭터 ---- */
+/* ---- 캐릭터 (3D 입체) ----
+   비율 기준: 위치 좌표 (x,y)는 칸 중심이다.
+   - 발바닥 판정 범위(한 변 0.64칸, 중심 ±0.32) 안에 두 발이 딱 들어가고,
+     발바닥이 닿는 지점(groundY=fy+0.30칸)이 서 있는 칸 안에 분명히 보인다.
+   - 몸통·머리·팔·귀·꼬리의 가로폭은 충돌 지름 0.86칸(±0.43) 안으로 잡아,
+     옆 칸 물줄기에 닿은 것처럼 보이는데 안 갇히는 어긋남이 없다.
+   - 입체감은 그림자 없이 구/원통 그라데이션, 림라이트, 하이라이트 명암만으로 낸다.
+   - 머리 위에 동그란 원 표시(링/배지)는 없다. 색 구분은 본체 색과 이름표로 한다. */
 function drawChar(p,x,y,now){
   if(p.state==='dead')return; // 탈락자는 시체/잔상 없이 완전히 사라진다
-  const s=tile,fx=x*s,fy=y*s; // 발 위치
-  const col=playerColor(p),ch=CHARS[p.char];
+  const s=tile,fx=x*s,fy=y*s; // 위치 = 칸 중심
+  const col=playerColor(p);
   // 캐릭터 본체(얼굴/몸통/귀/꼬리/발)가 고른 색 자체다. 무늬는 진한 톤, 주둥이/배는 연한 톤.
-  const fur=col,furDark=shade(col,-0.38),furDeep=shade(col,-0.5),furLight=shade(col,0.72);
+  const fur=col,furDark=shade(col,-0.38),furDeep=shade(col,-0.52),furLight=shade(col,0.72);
   const moving=p.state==='alive'&&p._moving;
   const phase=now/95+p.slot*2.1;
   const swing=moving?Math.sin(phase):0;
-  const bob=moving?Math.abs(Math.cos(phase))*s*0.055:Math.sin(now/600+p.slot)*s*0.012;
+  // 상체만 살짝 들썩이고 발은 바닥에 붙어 있어 서 있는 위치가 흔들리지 않는다
+  const bob=moving?Math.abs(Math.cos(phase))*s*0.045:Math.sin(now/600+p.slot)*s*0.01;
   const dir=p._dispDir||p.dir||'down'; // 얼굴 방향은 입력 방향 그대로 (추정/필터 없음)
   const look=dir==='left'?-1:dir==='right'?1:0;
   const back=dir==='up';
+  const groundY=fy+s*0.3; // 발바닥이 닿는 지점: 판정 범위 아래쪽 안
   ctx.save();
   ctx.lineCap='round';ctx.lineJoin='round';
 
-  /* 꼬리 */
+  /* 꼬리 (몸 뒤, 가로폭 ±0.42칸 안) */
   const tailSide=back?0:(look!==0?-look:1);
-  ctx.strokeStyle=furDark;ctx.lineWidth=s*0.11;
-  ctx.beginPath();
+  ctx.strokeStyle=furDark;
   if(p.char==='cat'){
-    ctx.moveTo(fx+tailSide*s*0.24,fy-s*0.22-bob);
-    ctx.quadraticCurveTo(fx+tailSide*s*0.52,fy-s*0.3-bob+swing*s*0.05,fx+tailSide*s*0.46,fy-s*0.58-bob);
-    ctx.stroke();
-    ctx.strokeStyle=fur;ctx.lineWidth=s*0.07;
+    ctx.lineWidth=s*0.09;
     ctx.beginPath();
-    ctx.moveTo(fx+tailSide*s*0.48,fy-s*0.44-bob);
-    ctx.quadraticCurveTo(fx+tailSide*s*0.5,fy-s*0.52-bob,fx+tailSide*s*0.46,fy-s*0.58-bob);
+    ctx.moveTo(fx+tailSide*s*0.2,fy+s*0.02-bob);
+    ctx.quadraticCurveTo(fx+tailSide*s*0.42,fy-s*0.06-bob+swing*s*0.04,fx+tailSide*s*0.38,fy-s*0.34-bob);
     ctx.stroke();
+    ctx.strokeStyle=furLight;ctx.lineWidth=s*0.05;
+    seg(fx+tailSide*s*0.4,fy-s*0.2-bob,fx+tailSide*s*0.38,fy-s*0.34-bob);
   }else if(p.char==='dog'){
+    ctx.lineWidth=s*0.09;
     ctx.beginPath();
-    ctx.moveTo(fx+tailSide*s*0.24,fy-s*0.26-bob);
-    ctx.quadraticCurveTo(fx+tailSide*s*0.5,fy-s*0.42-bob+swing*s*0.09,fx+tailSide*s*0.44,fy-s*0.56-bob+swing*s*0.09);
+    ctx.moveTo(fx+tailSide*s*0.2,fy-s*0.02-bob);
+    ctx.quadraticCurveTo(fx+tailSide*s*0.42,fy-s*0.16-bob+swing*s*0.07,fx+tailSide*s*0.36,fy-s*0.32-bob+swing*s*0.07);
     ctx.stroke();
-    ctx.fillStyle=furLight;circ(fx+tailSide*s*0.44,fy-s*0.57-bob+swing*s*0.09,s*0.07);ctx.fill();
+    ctx.fillStyle=furLight;ell(fx+tailSide*s*0.36,fy-s*0.33-bob+swing*s*0.07,s*0.055,s*0.055,0);ctx.fill();
   }else if(p.char==='cow'){
-    ctx.lineWidth=s*0.06;
+    ctx.lineWidth=s*0.05;
     ctx.beginPath();
-    ctx.moveTo(fx+tailSide*s*0.24,fy-s*0.3-bob);
-    ctx.quadraticCurveTo(fx+tailSide*s*0.42,fy-s*0.2-bob,fx+tailSide*s*0.4,fy-s*0.06-bob);
+    ctx.moveTo(fx+tailSide*s*0.2,fy-s*0.08-bob);
+    ctx.quadraticCurveTo(fx+tailSide*s*0.36,fy+s*0.04-bob,fx+tailSide*s*0.34,fy+s*0.18-bob);
     ctx.stroke();
-    ctx.fillStyle=furDeep;ell(fx+tailSide*s*0.4,fy-s*0.04-bob,s*0.06,s*0.1,0);ctx.fill();
+    ctx.fillStyle=furDeep;ell(fx+tailSide*s*0.34,fy+s*0.2-bob,s*0.05,s*0.085,0);ctx.fill();
   }else if(p.char==='pig'){
     // 말린 꼬리: 작은 나선
-    ctx.lineWidth=s*0.055;
+    ctx.lineWidth=s*0.045;
     ctx.beginPath();
-    ctx.arc(fx+tailSide*s*0.4,fy-s*0.34-bob+swing*s*0.03,s*0.11,Math.PI*0.2,Math.PI*2.1);
+    ctx.arc(fx+tailSide*s*0.34,fy-s*0.12-bob+swing*s*0.025,s*0.085,Math.PI*0.2,Math.PI*2.1);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(fx+tailSide*s*0.4,fy-s*0.34-bob+swing*s*0.03,s*0.055,Math.PI*2.1,Math.PI*0.6,true);
+    ctx.arc(fx+tailSide*s*0.34,fy-s*0.12-bob+swing*s*0.025,s*0.042,Math.PI*2.1,Math.PI*0.6,true);
     ctx.stroke();
   }
 
-  /* 다리/발 (신발 없이 동물 발) */
-  const legLiftL=moving?Math.max(0,swing)*s*0.09:0;
-  const legLiftR=moving?Math.max(0,-swing)*s*0.09:0;
-  const legX=moving?swing*s*0.07:0;
+  /* 다리+발: 두 발 바깥 끝이 판정 범위 ±0.32칸에 딱 맞는다 */
+  const legLiftL=moving?Math.max(0,swing)*s*0.07:0;
+  const legLiftR=moving?Math.max(0,-swing)*s*0.07:0;
+  const legX=moving?swing*s*0.035:0;
   for(const[sg,lift,off]of[[-1,legLiftL,legX],[1,legLiftR,-legX]]){
-    const legG=ctx.createLinearGradient(fx+sg*s*0.15+off-s*0.085,0,fx+sg*s*0.15+off+s*0.085,0);
-    legG.addColorStop(0,shade(col,-0.15));legG.addColorStop(0.45,furDark);legG.addColorStop(1,furDeep);
+    const cx=fx+sg*s*0.16+off;
+    // 다리: 원통 그라데이션 (가장자리 어둡고 가운데 밝다)
+    const legG=ctx.createLinearGradient(cx-s*0.075,0,cx+s*0.075,0);
+    legG.addColorStop(0,furDeep);legG.addColorStop(0.35,shade(col,0.22));
+    legG.addColorStop(0.62,fur);legG.addColorStop(1,furDeep);
     ctx.fillStyle=legG;
-    rr(fx+sg*s*0.15+off-s*0.085,fy-s*0.2-lift,s*0.17,s*0.17,s*0.06);ctx.fill();
-    // 발: 본체 색 발등 + 연한 발바닥 + 발가락 결 (신발 아님)
-    const pawG2=ctx.createRadialGradient(fx+sg*s*0.15+off-s*0.05,fy-s*0.1-lift,s*0.02,fx+sg*s*0.15+off,fy-s*0.05-lift,s*0.17);
-    pawG2.addColorStop(0,shade(col,0.35));pawG2.addColorStop(0.6,fur);pawG2.addColorStop(1,furDark);
-    ctx.fillStyle=pawG2;
-    ell(fx+sg*s*0.15+off+look*s*0.03,fy-s*0.05-lift,s*0.145,s*0.085,0);ctx.fill();
-    ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
+    rr(cx-s*0.075,fy-s*0.02-bob*0.4,s*0.15,groundY-(fy-s*0.02)-lift,s*0.055);ctx.fill();
+    // 발: 발등 볼륨 + 연한 발바닥 패드 + 발가락 결 (신발 아님)
+    const footY=groundY-s*0.075-lift;
+    const pawG=ctx.createRadialGradient(cx-s*0.06,footY-s*0.045,s*0.015,cx,footY,s*0.17);
+    pawG.addColorStop(0,shade(col,0.42));pawG.addColorStop(0.55,fur);pawG.addColorStop(1,furDark);
+    ctx.fillStyle=pawG;
+    ell(cx+look*s*0.015,footY,s*0.16,s*0.078,0);ctx.fill();
+    ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.2,s*0.032);ctx.stroke();
+    // 발바닥 패드: 바닥에 닿는 면이 보여 서 있는 지점이 분명하다
     ctx.fillStyle=furLight;
-    ell(fx+sg*s*0.15+off+look*s*0.03,fy-s*0.035-lift,s*0.085,s*0.042,0);ctx.fill();
-    ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1,s*0.024);ctx.lineCap='round';
-    seg(fx+sg*s*0.15+off+look*s*0.03-s*0.055,fy-s*0.1-lift,fx+sg*s*0.15+off+look*s*0.03-s*0.045,fy-s*0.055-lift);
-    seg(fx+sg*s*0.15+off+look*s*0.03+s*0.045,fy-s*0.1-lift,fx+sg*s*0.15+off+look*s*0.03+s*0.04,fy-s*0.055-lift);
+    ell(cx+look*s*0.015,footY+s*0.032,s*0.095,s*0.036,0);ctx.fill();
+    ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1,s*0.024);
+    seg(cx-s*0.055,footY-s*0.055,cx-s*0.045,footY-s*0.012);
+    seg(cx+s*0.045,footY-s*0.055,cx+s*0.04,footY-s*0.012);
   }
 
-  /* 팔 (몸 뒤쪽 팔 먼저) */
-  const armSwing=moving?swing*s*0.1:0;
+  /* 팔: 원통 음영, 손 끝이 ±0.42칸 안 */
+  const armSwing=moving?swing*s*0.08:0;
   const drawArm=(sg,dy)=>{
-    const sx=fx+sg*s*0.23,sy=fy-s*0.46-bob;
-    const hx=sx+sg*s*0.13,hy=sy+s*0.24+dy;
-    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.16;
+    const sx=fx+sg*s*0.26,sy=fy-s*0.3-bob;
+    const hx=sx+sg*s*0.1,hy=sy+s*0.2+dy;
+    ctx.strokeStyle=furDeep;ctx.lineWidth=s*0.135;
     seg(sx,sy,hx,hy);
-    ctx.strokeStyle=fur;ctx.lineWidth=s*0.13;
-    seg(sx-s*0.018,sy-s*0.01,hx-s*0.018,hy-s*0.01);
-    ctx.strokeStyle=shade(col,0.45);ctx.lineWidth=s*0.05;
-    seg(sx-s*0.045,sy-s*0.02,hx-s*0.045,hy-s*0.03);
-    const pawG=ctx.createRadialGradient(hx-s*0.03,hy-s*0.035,s*0.01,hx,hy,s*0.1);
-    pawG.addColorStop(0,shade(col,0.5));pawG.addColorStop(0.6,fur);pawG.addColorStop(1,furDark);
-    ctx.fillStyle=pawG;circ(hx,hy,s*0.085);ctx.fill();
-    ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+    ctx.strokeStyle=fur;ctx.lineWidth=s*0.11;
+    seg(sx-s*0.012,sy-s*0.008,hx-s*0.012,hy-s*0.008);
+    ctx.strokeStyle=shade(col,0.5);ctx.lineWidth=s*0.04;
+    seg(sx-s*0.038,sy-s*0.015,hx-s*0.038,hy-s*0.02);
+    const pawG=ctx.createRadialGradient(hx-s*0.025,hy-s*0.03,s*0.01,hx,hy,s*0.085);
+    pawG.addColorStop(0,shade(col,0.55));pawG.addColorStop(0.6,fur);pawG.addColorStop(1,furDark);
+    ctx.fillStyle=pawG;ell(hx,hy,s*0.07,s*0.07,0);ctx.fill();
+    ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
   };
-  if(p.state==='bubble'){drawArm(-1,-s*0.34);drawArm(1,-s*0.34);}
+  if(p.state==='bubble'){drawArm(-1,-s*0.3);drawArm(1,-s*0.3);}
   else{drawArm(-1,armSwing);drawArm(1,-armSwing);}
 
-  /* 몸통 (고른 색 본체) */
-  const bodyG=ctx.createLinearGradient(fx-s*0.38,0,fx+s*0.38,0);
-  bodyG.addColorStop(0,shade(col,-0.28));
-  bodyG.addColorStop(0.22,shade(col,0.18));
-  bodyG.addColorStop(0.45,shade(col,0.38));
-  bodyG.addColorStop(0.68,col);
-  bodyG.addColorStop(1,shade(col,-0.42));
-  ctx.fillStyle=bodyG;
-  ell(fx,fy-s*0.31-bob,s*0.34,s*0.27,0);ctx.fill();
-  ctx.save();
-  ell(fx,fy-s*0.31-bob,s*0.34,s*0.27,0);ctx.clip();
-  // 윗면(어깨) 밝은 면
-  const topG=ctx.createLinearGradient(0,fy-s*0.62-bob,0,fy-s*0.4-bob);
-  topG.addColorStop(0,'rgba(255,255,255,.5)');topG.addColorStop(1,'rgba(255,255,255,0)');
-  ctx.fillStyle=topG;
-  ell(fx,fy-s*0.6-bob,s*0.38,s*0.15,0);ctx.fill();
-  // 아래쪽/옆면 음영
-  const botG=ctx.createLinearGradient(0,fy-s*0.34-bob,0,fy-s*0.04-bob);
-  botG.addColorStop(0,'rgba(0,0,0,0)');botG.addColorStop(1,'rgba(0,0,0,.34)');
-  ctx.fillStyle=botG;ctx.fillRect(fx-s*0.38,fy-s*0.36-bob,s*0.76,s*0.32);
+  /* 몸통: 위가 좁고 아래가 넓은 달걀형 + 구 음영 (가로폭 0.62칸) */
+  const bodyCy=fy-s*0.16-bob,bodyRx=s*0.335,bodyRy=s*0.28*(moving?1+Math.abs(Math.cos(phase))*0.03:1);
+  const bodyPath=()=>{
+    ctx.beginPath();
+    ctx.moveTo(fx,bodyCy-bodyRy);
+    ctx.bezierCurveTo(fx+bodyRx*0.82,bodyCy-bodyRy,fx+bodyRx,bodyCy-bodyRy*0.25,fx+bodyRx,bodyCy+bodyRy*0.28);
+    ctx.bezierCurveTo(fx+bodyRx,bodyCy+bodyRy*0.82,fx+bodyRx*0.55,bodyCy+bodyRy,fx,bodyCy+bodyRy);
+    ctx.bezierCurveTo(fx-bodyRx*0.55,bodyCy+bodyRy,fx-bodyRx,bodyCy+bodyRy*0.82,fx-bodyRx,bodyCy+bodyRy*0.28);
+    ctx.bezierCurveTo(fx-bodyRx,bodyCy-bodyRy*0.25,fx-bodyRx*0.82,bodyCy-bodyRy,fx,bodyCy-bodyRy);
+    ctx.closePath();
+  };
+  const bodyG=ctx.createRadialGradient(fx-bodyRx*0.45,bodyCy-bodyRy*0.55,s*0.04,fx+bodyRx*0.25,bodyCy+bodyRy*0.3,bodyRx*1.55);
+  bodyG.addColorStop(0,shade(col,0.52));
+  bodyG.addColorStop(0.35,shade(col,0.18));
+  bodyG.addColorStop(0.7,fur);
+  bodyG.addColorStop(1,furDark);
+  ctx.fillStyle=bodyG;bodyPath();ctx.fill();
+  ctx.save();bodyPath();ctx.clip();
+  // 오른쪽 옆면 음영 + 아래쪽 음영으로 볼륨
+  const sideG=ctx.createLinearGradient(fx+bodyRx*0.2,0,fx+bodyRx,0);
+  sideG.addColorStop(0,'rgba(0,0,0,0)');sideG.addColorStop(1,'rgba(0,0,0,.3)');
+  ctx.fillStyle=sideG;ctx.fillRect(fx,bodyCy-bodyRy,bodyRx,bodyRy*2);
+  const botG=ctx.createLinearGradient(0,bodyCy+bodyRy*0.25,0,bodyCy+bodyRy);
+  botG.addColorStop(0,'rgba(0,0,0,0)');botG.addColorStop(1,'rgba(0,0,0,.28)');
+  ctx.fillStyle=botG;ctx.fillRect(fx-bodyRx,bodyCy,bodyRx*2,bodyRy);
   // 왼쪽 하이라이트 띠
-  ctx.fillStyle='rgba(255,255,255,.34)';
-  ell(fx-s*0.24,fy-s*0.4-bob,s*0.07,s*0.19,0.12);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.36)';
+  ell(fx-bodyRx*0.62,bodyCy-bodyRy*0.35,bodyRx*0.2,bodyRy*0.5,0.18);ctx.fill();
   ctx.restore();
-  ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.8,s*0.055);
-  ell(fx,fy-s*0.31-bob,s*0.34,s*0.27,0);ctx.stroke();
+  ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.6,s*0.045);bodyPath();ctx.stroke();
   if(!back){
     // 배 털: 연한 톤의 부드러운 배 (옷/지퍼/주머니/단추 없음)
-    const bellyG=ctx.createRadialGradient(fx+look*s*0.04-s*0.06,fy-s*0.4-bob,s*0.03,fx+look*s*0.04,fy-s*0.3-bob,s*0.24);
-    bellyG.addColorStop(0,shade(col,0.85));bellyG.addColorStop(0.65,furLight);bellyG.addColorStop(1,shade(col,0.45));
+    const bellyG=ctx.createRadialGradient(fx+look*s*0.03-s*0.05,bodyCy-s*0.08,s*0.02,fx+look*s*0.03,bodyCy+s*0.03,s*0.2);
+    bellyG.addColorStop(0,shade(col,0.88));bellyG.addColorStop(0.65,furLight);bellyG.addColorStop(1,shade(col,0.45));
     ctx.fillStyle=bellyG;
-    ell(fx+look*s*0.04,fy-s*0.29-bob,s*0.18,s*0.21,0);ctx.fill();
+    ell(fx+look*s*0.03,bodyCy+s*0.04,s*0.165,s*0.19,0);ctx.fill();
     // 종별 몸 무늬 (옷이 아닌 털 무늬)
     if(p.char==='cow'){
       ctx.fillStyle=furDark;ctx.globalAlpha=0.8;
-      ell(fx-s*0.24,fy-s*0.42-bob,s*0.1,s*0.075,0.5);ctx.fill();
-      ell(fx+s*0.26,fy-s*0.2-bob,s*0.085,s*0.065,-0.4);ctx.fill();
+      ell(fx-s*0.21,bodyCy-s*0.13,s*0.085,s*0.062,0.5);ctx.fill();
+      ell(fx+s*0.22,bodyCy+s*0.1,s*0.07,s*0.055,-0.4);ctx.fill();
       ctx.globalAlpha=1;
     }else if(p.char==='cat'){
-      ctx.strokeStyle=furDark;ctx.lineWidth=s*0.04;ctx.lineCap='round';
-      seg(fx-s*0.3,fy-s*0.44-bob,fx-s*0.2,fy-s*0.42-bob);
-      seg(fx+s*0.2,fy-s*0.42-bob,fx+s*0.3,fy-s*0.44-bob);
-      seg(fx-s*0.31,fy-s*0.3-bob,fx-s*0.22,fy-s*0.29-bob);
-      seg(fx+s*0.22,fy-s*0.29-bob,fx+s*0.31,fy-s*0.3-bob);
+      ctx.strokeStyle=furDark;ctx.lineWidth=s*0.035;ctx.lineCap='round';
+      seg(fx-s*0.26,bodyCy-s*0.14,fx-s*0.18,bodyCy-s*0.12);
+      seg(fx+s*0.18,bodyCy-s*0.12,fx+s*0.26,bodyCy-s*0.14);
+      seg(fx-s*0.27,bodyCy+s*0.02,fx-s*0.19,bodyCy+s*0.03);
+      seg(fx+s*0.19,bodyCy+s*0.03,fx+s*0.27,bodyCy+s*0.02);
     }else if(p.char==='dog'){
       ctx.fillStyle=furDark;ctx.globalAlpha=0.5;
-      ell(fx+s*0.25,fy-s*0.4-bob,s*0.1,s*0.08,0.45);ctx.fill();
+      ell(fx+s*0.21,bodyCy-s*0.11,s*0.085,s*0.068,0.45);ctx.fill();
       ctx.globalAlpha=1;
     }else if(p.char==='pig'){
       ctx.fillStyle=furDark;ctx.globalAlpha=0.4;
-      ell(fx-s*0.26,fy-s*0.36-bob,s*0.09,s*0.07,-0.4);ctx.fill();
-      ell(fx+s*0.27,fy-s*0.22-bob,s*0.075,s*0.06,0.4);ctx.fill();
+      ell(fx-s*0.22,bodyCy-s*0.07,s*0.075,s*0.06,-0.4);ctx.fill();
+      ell(fx+s*0.23,bodyCy+s*0.08,s*0.062,s*0.05,0.4);ctx.fill();
       ctx.globalAlpha=1;
     }
   }else{
     // 등 무늬 (털 얼룩)
     ctx.fillStyle=furDark;ctx.globalAlpha=0.55;
-    ell(fx-s*0.1,fy-s*0.38-bob,s*0.15,s*0.11,0.4);ctx.fill();
-    ell(fx+s*0.16,fy-s*0.22-bob,s*0.11,s*0.08,-0.4);ctx.fill();
+    ell(fx-s*0.08,bodyCy-s*0.08,s*0.13,s*0.095,0.4);ctx.fill();
+    ell(fx+s*0.13,bodyCy+s*0.07,s*0.095,s*0.07,-0.4);ctx.fill();
     ctx.globalAlpha=1;
   }
 
-  /* 머리 */
-  const hy=fy-s*0.99-bob,hr=s*0.5;
-  const hx=fx+look*s*0.03;
+  /* 머리: 달걀형 구 음영 (가로폭 0.74칸, 원형 링/배지 없음) */
+  const hy=fy-s*0.78-bob,hr=s*0.4;
+  const hx=fx+look*s*0.025;
   ctx.save();
   ctx.translate(hx,hy);
-  ctx.rotate(moving?swing*0.045:0);
+  ctx.rotate(moving?swing*0.04:0);
   ctx.translate(-hx,-hy);
-  // 귀/뿔 (머리 뒤)
+  // 귀/뿔 (머리 뒤, 가로폭 ±0.42칸 안)
   if(p.char==='cat'){
     for(const sg of[-1,1]){
-      ctx.fillStyle=furDark;
-      poly([[hx+sg*hr*0.82,hy-hr*0.55],[hx+sg*hr*0.95,hy-hr*1.35],[hx+sg*hr*0.25,hy-hr*0.95]]);ctx.fill();
-      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+      const earG=ctx.createLinearGradient(hx+sg*hr*0.9,hy-hr*1.4,hx+sg*hr*0.3,hy-hr*0.5);
+      earG.addColorStop(0,fur);earG.addColorStop(1,furDeep);
+      ctx.fillStyle=earG;
+      poly([[hx+sg*hr*0.78,hy-hr*0.5],[hx+sg*hr*0.88,hy-hr*1.42],[hx+sg*hr*0.2,hy-hr*0.92]]);ctx.fill();
+      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
       ctx.fillStyle=furLight;
-      poly([[hx+sg*hr*0.72,hy-hr*0.68],[hx+sg*hr*0.82,hy-hr*1.12],[hx+sg*hr*0.42,hy-hr*0.88]]);ctx.fill();
+      poly([[hx+sg*hr*0.66,hy-hr*0.62],[hx+sg*hr*0.72,hy-hr*1.16],[hx+sg*hr*0.36,hy-hr*0.84]]);ctx.fill();
     }
   }else if(p.char==='dog'){
     for(const sg of[-1,1]){
-      ctx.fillStyle=furDark;
-      ell(hx+sg*hr*1.02,hy-hr*0.08,hr*0.34,hr*0.78,sg*0.28);ctx.fill();
-      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,.25)';
-      ell(hx+sg*hr*0.95,hy-hr*0.2,hr*0.16,hr*0.5,sg*0.28);ctx.fill();
+      const earG=ctx.createRadialGradient(hx+sg*hr*0.78,hy-hr*0.35,hr*0.08,hx+sg*hr*0.86,hy+hr*0.05,hr*0.75);
+      earG.addColorStop(0,shade(col,-0.12));earG.addColorStop(1,furDeep);
+      ctx.fillStyle=earG;
+      ell(hx+sg*hr*0.8,hy-hr*0.02,hr*0.25,hr*0.68,sg*0.24);ctx.fill();
+      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,.28)';
+      ell(hx+sg*hr*0.74,hy-hr*0.16,hr*0.1,hr*0.42,sg*0.24);ctx.fill();
     }
   }else if(p.char==='cow'){
-    ctx.strokeStyle='#e7d8b7';ctx.lineWidth=s*0.1;
+    ctx.strokeStyle='#e7d8b7';ctx.lineWidth=s*0.085;
     for(const sg of[-1,1]){
       ctx.beginPath();
-      ctx.moveTo(hx+sg*hr*0.72,hy-hr*0.72);
-      ctx.quadraticCurveTo(hx+sg*hr*1.3,hy-hr*0.95,hx+sg*hr*1.22,hy-hr*1.38);
+      ctx.moveTo(hx+sg*hr*0.62,hy-hr*0.68);
+      ctx.quadraticCurveTo(hx+sg*hr*1.12,hy-hr*0.9,hx+sg*hr*1.05,hy-hr*1.34);
       ctx.stroke();
+      ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=s*0.03;
+      ctx.beginPath();
+      ctx.moveTo(hx+sg*hr*0.66,hy-hr*0.74);
+      ctx.quadraticCurveTo(hx+sg*hr*1.06,hy-hr*0.94,hx+sg*hr*1.0,hy-hr*1.28);
+      ctx.stroke();
+      ctx.strokeStyle='#e7d8b7';ctx.lineWidth=s*0.085;
     }
     for(const sg of[-1,1]){
       ctx.fillStyle=furDark;
-      ell(hx+sg*hr*1.08,hy-hr*0.28,hr*0.38,hr*0.2,sg*0.55);ctx.fill();
-      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+      ell(hx+sg*hr*0.85,hy-hr*0.24,hr*0.27,hr*0.17,sg*0.55);ctx.fill();
+      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
       ctx.fillStyle=furLight;
-      ell(hx+sg*hr*1.08,hy-hr*0.28,hr*0.2,hr*0.1,sg*0.55);ctx.fill();
+      ell(hx+sg*hr*0.85,hy-hr*0.24,hr*0.15,hr*0.085,sg*0.55);ctx.fill();
     }
   }else if(p.char==='pig'){
     // 접힌 귀: 위에서 앞으로 접힌 삼각 귀
     for(const sg of[-1,1]){
-      ctx.fillStyle=furDark;
-      poly([[hx+sg*hr*0.86,hy-hr*0.52],[hx+sg*hr*0.78,hy-hr*1.18],[hx+sg*hr*0.18,hy-hr*0.92],[hx+sg*hr*0.34,hy-hr*0.62]]);
+      const earG=ctx.createLinearGradient(hx+sg*hr*0.85,hy-hr*1.2,hx+sg*hr*0.3,hy-hr*0.5);
+      earG.addColorStop(0,fur);earG.addColorStop(1,furDeep);
+      ctx.fillStyle=earG;
+      poly([[hx+sg*hr*0.8,hy-hr*0.48],[hx+sg*hr*0.72,hy-hr*1.24],[hx+sg*hr*0.14,hy-hr*0.9],[hx+sg*hr*0.3,hy-hr*0.56]]);
       ctx.fill();
-      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+      ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1,s*0.028);ctx.stroke();
       ctx.fillStyle=furLight;
-      poly([[hx+sg*hr*0.74,hy-hr*0.62],[hx+sg*hr*0.68,hy-hr*1.02],[hx+sg*hr*0.34,hy-hr*0.86]]);
+      poly([[hx+sg*hr*0.68,hy-hr*0.58],[hx+sg*hr*0.62,hy-hr*1.06],[hx+sg*hr*0.3,hy-hr*0.82]]);
       ctx.fill();
     }
   }
-  // 얼굴 바탕
-  const headG=ctx.createRadialGradient(hx-hr*0.38,hy-hr*0.48,hr*0.15,hx+hr*0.12,hy+hr*0.15,hr*1.25);
-  headG.addColorStop(0,shade(col,0.55));
-  headG.addColorStop(0.38,shade(col,0.2));
+  // 얼굴 바탕: 달걀형(위 좁고 볼 넓음) + 구 그라데이션
+  const headPath=()=>{
+    ctx.beginPath();
+    ctx.moveTo(hx,hy-hr*1.02);
+    ctx.bezierCurveTo(hx+hr*0.72,hy-hr*1.02,hx+hr,hy-hr*0.42,hx+hr,hy+hr*0.08);
+    ctx.bezierCurveTo(hx+hr,hy+hr*0.62,hx+hr*0.58,hy+hr*0.98,hx,hy+hr*0.98);
+    ctx.bezierCurveTo(hx-hr*0.58,hy+hr*0.98,hx-hr,hy+hr*0.62,hx-hr,hy+hr*0.08);
+    ctx.bezierCurveTo(hx-hr,hy-hr*0.42,hx-hr*0.72,hy-hr*1.02,hx,hy-hr*1.02);
+    ctx.closePath();
+  };
+  const headG=ctx.createRadialGradient(hx-hr*0.42,hy-hr*0.55,hr*0.12,hx+hr*0.18,hy+hr*0.2,hr*1.35);
+  headG.addColorStop(0,shade(col,0.6));
+  headG.addColorStop(0.36,shade(col,0.22));
   headG.addColorStop(0.72,fur);
   headG.addColorStop(1,furDark);
-  ctx.fillStyle=headG;
-  circ(hx,hy,hr);ctx.fill();
-  ctx.save();
-  circ(hx,hy,hr);ctx.clip();
+  ctx.fillStyle=headG;headPath();ctx.fill();
+  ctx.save();headPath();ctx.clip();
   // 오른쪽 옆면/턱 아래 음영으로 구 볼륨 강조
-  const sideG=ctx.createLinearGradient(hx+hr*0.25,0,hx+hr,0);
-  sideG.addColorStop(0,'rgba(0,0,0,0)');sideG.addColorStop(1,'rgba(0,0,0,.26)');
-  ctx.fillStyle=sideG;ctx.fillRect(hx,hy-hr,hr,hr*2);
-  const chinG=ctx.createLinearGradient(0,hy+hr*0.35,0,hy+hr);
-  chinG.addColorStop(0,'rgba(0,0,0,0)');chinG.addColorStop(1,'rgba(0,0,0,.24)');
+  const hSideG=ctx.createLinearGradient(hx+hr*0.2,0,hx+hr,0);
+  hSideG.addColorStop(0,'rgba(0,0,0,0)');hSideG.addColorStop(1,'rgba(0,0,0,.3)');
+  ctx.fillStyle=hSideG;ctx.fillRect(hx,hy-hr*1.05,hr,hr*2.1);
+  const chinG=ctx.createLinearGradient(0,hy+hr*0.3,0,hy+hr);
+  chinG.addColorStop(0,'rgba(0,0,0,0)');chinG.addColorStop(1,'rgba(0,0,0,.26)');
   ctx.fillStyle=chinG;ctx.fillRect(hx-hr,hy,hr*2,hr);
-  // 이마 하이라이트
-  ctx.fillStyle='rgba(255,255,255,.5)';
-  ell(hx-hr*0.36,hy-hr*0.52,hr*0.3,hr*0.17,-0.5);ctx.fill();
+  // 이마 하이라이트: 원이 아닌 부드러운 빛 띠
+  ctx.fillStyle='rgba(255,255,255,.42)';
+  ell(hx-hr*0.4,hy-hr*0.58,hr*0.34,hr*0.16,-0.5);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.2)';
+  ell(hx-hr*0.62,hy-hr*0.05,hr*0.14,hr*0.4,0.12);ctx.fill();
   ctx.restore();
-  ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.6,s*0.045);ctx.stroke();
+  ctx.strokeStyle=INK;ctx.lineWidth=Math.max(1.5,s*0.042);headPath();ctx.stroke();
 
-  // 털 결: 머리 가장자리 짧은 스트로크
-  ctx.strokeStyle=furDark;ctx.lineWidth=Math.max(1,s*0.026);ctx.lineCap='round';
-  for(let i=0;i<7;i++){
-    const a=Math.PI*(0.72+i*0.09);
-    seg(hx+Math.cos(a)*hr*0.9,hy+Math.sin(a)*hr*0.9,hx+Math.cos(a)*hr*0.76,hy+Math.sin(a)*hr*0.76);
-    const a2=Math.PI*(1.72+i*0.09);
-    seg(hx+Math.cos(a2)*hr*0.9,hy+Math.sin(a2)*hr*0.9,hx+Math.cos(a2)*hr*0.76,hy+Math.sin(a2)*hr*0.76);
-  }
+  // 종별 머리 무늬
   if(p.char==='cow'){
     ctx.fillStyle=furDark;
-    ell(hx+hr*0.52,hy-hr*0.42,hr*0.4,hr*0.3,0.45);ctx.fill();
-    ell(hx-hr*0.62,hy+hr*0.18,hr*0.26,hr*0.2,-0.4);ctx.fill();
+    ell(hx+hr*0.5,hy-hr*0.44,hr*0.36,hr*0.27,0.45);ctx.fill();
+    ell(hx-hr*0.6,hy+hr*0.16,hr*0.23,hr*0.18,-0.4);ctx.fill();
     // 앞머리
     ctx.fillStyle=shade(col,-0.22);
-    ell(hx,hy-hr*0.88,hr*0.42,hr*0.24,0);ctx.fill();
-    circ(hx-hr*0.3,hy-hr*0.8,hr*0.2);ctx.fill();
-    circ(hx+hr*0.3,hy-hr*0.8,hr*0.2);ctx.fill();
+    ell(hx,hy-hr*0.9,hr*0.4,hr*0.22,0);ctx.fill();
+    ell(hx-hr*0.28,hy-hr*0.82,hr*0.18,hr*0.15,0);ctx.fill();
+    ell(hx+hr*0.28,hy-hr*0.82,hr*0.18,hr*0.15,0);ctx.fill();
   }else if(p.char==='dog'){
     ctx.fillStyle=furDark;ctx.globalAlpha=0.55;
-    ell(hx+hr*0.5,hy-hr*0.45,hr*0.42,hr*0.34,0.5);ctx.fill();
+    ell(hx+hr*0.48,hy-hr*0.48,hr*0.38,hr*0.3,0.5);ctx.fill();
     ctx.globalAlpha=1;
-    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.05;
-    ctx.beginPath();ctx.arc(hx-hr*0.12,hy-hr*0.92,hr*0.2,Math.PI*1.05,Math.PI*1.9);ctx.stroke();
+    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.045;
+    ctx.beginPath();ctx.arc(hx-hr*0.1,hy-hr*0.94,hr*0.18,Math.PI*1.05,Math.PI*1.9);ctx.stroke();
   }else if(p.char==='cat'){
-    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.055;
-    for(const off of[-0.32,0,0.32]){
-      seg(hx+hr*off,hy-hr*0.98,hx+hr*off*0.8,hy-hr*0.68);
+    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.05;
+    for(const off of[-0.3,0,0.3]){
+      seg(hx+hr*off,hy-hr*1.0,hx+hr*off*0.8,hy-hr*0.7);
     }
     for(const sg of[-1,1]){
-      seg(hx+sg*hr*0.92,hy-hr*0.18,hx+sg*hr*0.66,hy-hr*0.1);
-      seg(hx+sg*hr*0.94,hy+hr*0.14,hx+sg*hr*0.68,hy+hr*0.14);
+      seg(hx+sg*hr*0.92,hy-hr*0.16,hx+sg*hr*0.68,hy-hr*0.08);
+      seg(hx+sg*hr*0.94,hy+hr*0.14,hx+sg*hr*0.7,hy+hr*0.14);
     }
   }else if(p.char==='pig'){
     // 정수리 곱슬 털 + 옅은 얼룩
-    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.045;ctx.lineCap='round';
-    ctx.beginPath();ctx.arc(hx,hy-hr*0.94,hr*0.16,Math.PI*1.05,Math.PI*2.15);ctx.stroke();
+    ctx.strokeStyle=furDark;ctx.lineWidth=s*0.042;ctx.lineCap='round';
+    ctx.beginPath();ctx.arc(hx,hy-hr*0.96,hr*0.15,Math.PI*1.05,Math.PI*2.15);ctx.stroke();
     ctx.fillStyle=furDark;ctx.globalAlpha=0.35;
-    ell(hx+hr*0.58,hy-hr*0.34,hr*0.3,hr*0.22,0.45);ctx.fill();
+    ell(hx+hr*0.56,hy-hr*0.36,hr*0.27,hr*0.2,0.45);ctx.fill();
     ctx.globalAlpha=1;
   }
 
   if(back){
     // 뒤통수 무늬만
     ctx.fillStyle='rgba(0,0,0,.14)';
-    ell(hx,hy+hr*0.25,hr*0.55,hr*0.42,0);ctx.fill();
+    ell(hx,hy+hr*0.22,hr*0.52,hr*0.4,0);ctx.fill();
   }else{
-    const fxo=look*hr*0.22;
+    const fxo=look*hr*0.2;
     // 볼터치
     ctx.fillStyle='rgba(244,114,182,.5)';
-    ell(hx-hr*0.62+fxo*0.6,hy+hr*0.3,hr*0.2,hr*0.12,0);ctx.fill();
-    ell(hx+hr*0.62+fxo*0.6,hy+hr*0.3,hr*0.2,hr*0.12,0);ctx.fill();
-    // 눈
-    const eyeY=hy-hr*0.08;
+    ell(hx-hr*0.6+fxo*0.6,hy+hr*0.3,hr*0.19,hr*0.11,0);ctx.fill();
+    ell(hx+hr*0.6+fxo*0.6,hy+hr*0.3,hr*0.19,hr*0.11,0);ctx.fill();
+    // 눈: 볼록한 구슬 눈
+    const eyeY=hy-hr*0.06;
     for(const sg of[-1,1]){
-      const ex=hx+sg*hr*0.38+fxo;
-      {
-        ctx.fillStyle='#fff';ell(ex,eyeY,hr*0.17,hr*0.21,0);ctx.fill();
-        ctx.fillStyle='#1e293b';ell(ex+look*hr*0.05,eyeY+hr*0.02,hr*0.105,hr*0.15,0);ctx.fill();
-        ctx.fillStyle='#fff';circ(ex-hr*0.035,eyeY-hr*0.06,hr*0.045);ctx.fill();
-        circ(ex+hr*0.05,eyeY+hr*0.07,hr*0.025);ctx.fill();
-        ctx.strokeStyle='#1e293b';ctx.lineWidth=Math.max(1.2,s*0.04);
-        ctx.beginPath();ctx.arc(ex,eyeY-hr*0.02,hr*0.18,Math.PI*1.15,Math.PI*1.85);ctx.stroke();
-      }
+      const ex=hx+sg*hr*0.37+fxo;
+      const eyeG=ctx.createRadialGradient(ex-hr*0.05,eyeY-hr*0.08,hr*0.02,ex,eyeY,hr*0.2);
+      eyeG.addColorStop(0,'#ffffff');eyeG.addColorStop(1,'#dbeafe');
+      ctx.fillStyle=eyeG;ell(ex,eyeY,hr*0.165,hr*0.21,0);ctx.fill();
+      const irisG=ctx.createRadialGradient(ex+look*hr*0.03-hr*0.03,eyeY-hr*0.05,hr*0.01,ex+look*hr*0.03,eyeY+hr*0.02,hr*0.15);
+      irisG.addColorStop(0,'#475569');irisG.addColorStop(1,'#0f172a');
+      ctx.fillStyle=irisG;ell(ex+look*hr*0.04,eyeY+hr*0.02,hr*0.1,hr*0.15,0);ctx.fill();
+      ctx.fillStyle='#fff';ell(ex-hr*0.035,eyeY-hr*0.065,hr*0.04,hr*0.055,0);ctx.fill();
+      ell(ex+hr*0.05,eyeY+hr*0.075,hr*0.022,hr*0.03,0);ctx.fill();
+      ctx.strokeStyle='#1e293b';ctx.lineWidth=Math.max(1.2,s*0.038);
+      ctx.beginPath();ctx.arc(ex,eyeY-hr*0.02,hr*0.175,Math.PI*1.15,Math.PI*1.85);ctx.stroke();
     }
-    // 코/입
+    // 코/입: 앞으로 튀어나온 주둥이 볼륨
+    const muzzle=(mx,my,mrx,mry,base)=>{
+      const mg=ctx.createRadialGradient(mx-mrx*0.4,my-mry*0.55,mrx*0.15,mx+mrx*0.2,my+mry*0.25,mrx*1.25);
+      mg.addColorStop(0,shade(col,0.92));mg.addColorStop(0.55,base);mg.addColorStop(1,shade(col,0.32));
+      ctx.fillStyle=mg;ell(mx,my,mrx,mry,0);ctx.fill();
+      ctx.strokeStyle='rgba(35,24,14,.35)';ctx.lineWidth=Math.max(1,s*0.026);ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,.55)';
+      ell(mx-mrx*0.38,my-mry*0.48,mrx*0.3,mry*0.2,-0.4);ctx.fill();
+    };
     if(p.char==='cow'){
-      ctx.fillStyle=shade(col,0.55);
-      ell(hx+fxo,hy+hr*0.48,hr*0.52,hr*0.34,0);ctx.fill();
-      ctx.strokeStyle=furDark;ctx.lineWidth=Math.max(1,s*0.03);ctx.stroke();
+      muzzle(hx+fxo,hy+hr*0.5,hr*0.5,hr*0.33,shade(col,0.55));
       ctx.fillStyle=furDeep;
-      ell(hx+fxo-hr*0.2,hy+hr*0.46,hr*0.09,hr*0.13,0.2);ctx.fill();
-      ell(hx+fxo+hr*0.2,hy+hr*0.46,hr*0.09,hr*0.13,-0.2);ctx.fill();
-      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.2,s*0.04);
-      ctx.beginPath();ctx.arc(hx+fxo,hy+hr*0.52,hr*0.24,0.2*Math.PI,0.8*Math.PI);ctx.stroke();
+      ell(hx+fxo-hr*0.19,hy+hr*0.48,hr*0.085,hr*0.125,0.2);ctx.fill();
+      ell(hx+fxo+hr*0.19,hy+hr*0.48,hr*0.085,hr*0.125,-0.2);ctx.fill();
+      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.2,s*0.038);
+      ctx.beginPath();ctx.arc(hx+fxo,hy+hr*0.54,hr*0.22,0.2*Math.PI,0.8*Math.PI);ctx.stroke();
     }else if(p.char==='dog'){
-      ctx.fillStyle=furLight;
-      ell(hx+fxo,hy+hr*0.42,hr*0.46,hr*0.34,0);ctx.fill();
-      ctx.fillStyle='#3f2a1d';
-      ell(hx+fxo,hy+hr*0.26,hr*0.2,hr*0.14,0);ctx.fill();
-      ctx.fillStyle='rgba(255,255,255,.75)';
-      ell(hx+fxo-hr*0.06,hy+hr*0.21,hr*0.06,hr*0.04,-0.4);ctx.fill();
-      ctx.strokeStyle='#3f2a1d';ctx.lineWidth=Math.max(1.2,s*0.04);
-      seg(hx+fxo,hy+hr*0.4,hx+fxo,hy+hr*0.52);
-      ctx.beginPath();ctx.arc(hx+fxo-hr*0.14,hy+hr*0.48,hr*0.15,0.1*Math.PI,0.9*Math.PI);ctx.stroke();
-      ctx.beginPath();ctx.arc(hx+fxo+hr*0.14,hy+hr*0.48,hr*0.15,0.1*Math.PI,0.9*Math.PI);ctx.stroke();
+      muzzle(hx+fxo,hy+hr*0.44,hr*0.44,hr*0.33,furLight);
+      const noseG=ctx.createRadialGradient(hx+fxo-hr*0.06,hy+hr*0.22,hr*0.02,hx+fxo,hy+hr*0.28,hr*0.2);
+      noseG.addColorStop(0,'#78716c');noseG.addColorStop(1,'#292524');
+      ctx.fillStyle=noseG;
+      ell(hx+fxo,hy+hr*0.28,hr*0.19,hr*0.135,0);ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,.8)';
+      ell(hx+fxo-hr*0.06,hy+hr*0.23,hr*0.055,hr*0.038,-0.4);ctx.fill();
+      ctx.strokeStyle='#3f2a1d';ctx.lineWidth=Math.max(1.2,s*0.038);
+      seg(hx+fxo,hy+hr*0.41,hx+fxo,hy+hr*0.53);
+      ctx.beginPath();ctx.arc(hx+fxo-hr*0.13,hy+hr*0.49,hr*0.14,0.1*Math.PI,0.9*Math.PI);ctx.stroke();
+      ctx.beginPath();ctx.arc(hx+fxo+hr*0.13,hy+hr*0.49,hr*0.14,0.1*Math.PI,0.9*Math.PI);ctx.stroke();
       if(moving){
         ctx.fillStyle='#f472b6';
-        ell(hx+fxo,hy+hr*0.68,hr*0.13,hr*0.17,0);ctx.fill();
+        ell(hx+fxo,hy+hr*0.7,hr*0.12,hr*0.16,0);ctx.fill();
       }
     }else if(p.char==='pig'){
       // 돼지코: 연한 톤 타원 주둥이 + 콧구멍 두 개
-      ctx.fillStyle=shade(col,0.45);
-      ell(hx+fxo,hy+hr*0.44,hr*0.44,hr*0.32,0);ctx.fill();
-      ctx.strokeStyle=furDark;ctx.lineWidth=Math.max(1.2,s*0.04);ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,.55)';
-      ell(hx+fxo-hr*0.14,hy+hr*0.32,hr*0.16,hr*0.08,-0.4);ctx.fill();
+      muzzle(hx+fxo,hy+hr*0.46,hr*0.42,hr*0.31,shade(col,0.45));
+      ctx.strokeStyle=furDark;ctx.lineWidth=Math.max(1.2,s*0.038);
+      ell(hx+fxo,hy+hr*0.46,hr*0.42,hr*0.31,0);ctx.stroke();
       ctx.fillStyle=furDeep;
-      ell(hx+fxo-hr*0.17,hy+hr*0.44,hr*0.085,hr*0.13,0.15);ctx.fill();
-      ell(hx+fxo+hr*0.17,hy+hr*0.44,hr*0.085,hr*0.13,-0.15);ctx.fill();
-      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.2,s*0.04);
-      ctx.beginPath();ctx.arc(hx+fxo,hy+hr*0.72,hr*0.16,0.15*Math.PI,0.85*Math.PI);ctx.stroke();
+      ell(hx+fxo-hr*0.16,hy+hr*0.46,hr*0.08,hr*0.125,0.15);ctx.fill();
+      ell(hx+fxo+hr*0.16,hy+hr*0.46,hr*0.08,hr*0.125,-0.15);ctx.fill();
+      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.2,s*0.038);
+      ctx.beginPath();ctx.arc(hx+fxo,hy+hr*0.74,hr*0.15,0.15*Math.PI,0.85*Math.PI);ctx.stroke();
     }else{ /* cat */
-      ctx.fillStyle=furLight;
-      ell(hx+fxo,hy+hr*0.44,hr*0.4,hr*0.3,0);ctx.fill();
+      muzzle(hx+fxo,hy+hr*0.46,hr*0.38,hr*0.29,furLight);
       ctx.fillStyle='#ec407a';
-      poly([[hx+fxo-hr*0.13,hy+hr*0.3],[hx+fxo+hr*0.13,hy+hr*0.3],[hx+fxo,hy+hr*0.46]]);ctx.fill();
-      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.1,s*0.035);
-      ctx.beginPath();ctx.arc(hx+fxo-hr*0.13,hy+hr*0.46,hr*0.14,0.1*Math.PI,0.95*Math.PI);ctx.stroke();
-      ctx.beginPath();ctx.arc(hx+fxo+hr*0.13,hy+hr*0.46,hr*0.14,0.05*Math.PI,0.9*Math.PI);ctx.stroke();
+      poly([[hx+fxo-hr*0.12,hy+hr*0.32],[hx+fxo+hr*0.12,hy+hr*0.32],[hx+fxo,hy+hr*0.47]]);ctx.fill();
+      ctx.strokeStyle=furDeep;ctx.lineWidth=Math.max(1.1,s*0.033);
+      ctx.beginPath();ctx.arc(hx+fxo-hr*0.12,hy+hr*0.47,hr*0.13,0.1*Math.PI,0.95*Math.PI);ctx.stroke();
+      ctx.beginPath();ctx.arc(hx+fxo+hr*0.12,hy+hr*0.47,hr*0.13,0.05*Math.PI,0.9*Math.PI);ctx.stroke();
       // 수염
-      ctx.strokeStyle='rgba(30,41,59,.55)';ctx.lineWidth=Math.max(1,s*0.028);
+      ctx.strokeStyle='rgba(30,41,59,.55)';ctx.lineWidth=Math.max(1,s*0.026);
       for(const sg of[-1,1]){
-        seg(hx+fxo+sg*hr*0.34,hy+hr*0.36,hx+fxo+sg*hr*0.95,hy+hr*0.26);
-        seg(hx+fxo+sg*hr*0.34,hy+hr*0.48,hx+fxo+sg*hr*0.95,hy+hr*0.52);
+        seg(hx+fxo+sg*hr*0.32,hy+hr*0.38,hx+fxo+sg*hr*0.9,hy+hr*0.28);
+        seg(hx+fxo+sg*hr*0.32,hy+hr*0.5,hx+fxo+sg*hr*0.9,hy+hr*0.54);
       }
     }
     if(p.state==='bubble'){
       ctx.fillStyle='#7f1d1d';
-      ell(hx+fxo,hy+hr*0.62,hr*0.11,hr*0.14,0);ctx.fill();
+      ell(hx+fxo,hy+hr*0.64,hr*0.105,hr*0.135,0);ctx.fill();
     }
   }
   ctx.restore();
@@ -4309,7 +4369,7 @@ function drawChar(p,x,y,now){
   ctx.font='900 '+Math.max(10,Math.round(s*0.34))+'px sans-serif';
   const label=p.name,tw=ctx.measureText(label).width;
   const nw=tw+s*0.34,nh=Math.max(14,s*0.42);
-  const nx=clamp(fx-nw/2,2,W*s-nw-2),ny=Math.max(-padTop+2,fy-s*(p.state==='bubble'?2.1:1.86)-bob);
+  const nx=clamp(fx-nw/2,2,W*s-nw-2),ny=Math.max(-padTop+2,fy-s*(p.state==='bubble'?1.84:1.62)-bob);
   ctx.fillStyle='rgba(255,255,255,.94)';
   rr(nx,ny,nw,nh,nh/2);ctx.fill();
   ctx.strokeStyle=col;ctx.lineWidth=Math.max(1.5,s*0.05);ctx.stroke();
@@ -4319,7 +4379,7 @@ function drawChar(p,x,y,now){
 
   if(p.state==='bubble'){
     const wob=1+Math.sin(now/160+p.slot)*0.03;
-    const bx=fx,by=fy-s*0.74,br=s*0.66*wob;
+    const bx=fx,by=fy-s*0.42,br=s*0.62*wob;
     ctx.save();
     const bg=ctx.createRadialGradient(bx-br*0.4,by-br*0.45,br*0.15,bx,by,br);
     bg.addColorStop(0,'rgba(255,255,255,.5)');
